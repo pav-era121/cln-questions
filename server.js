@@ -162,7 +162,7 @@ const PAYMENT_INFO = {
   cbe: {
     bankName: 'Commercial Bank of Ethiopia (CBE)',
     accountNumber: '1000253063452',
-    accountName: 'EYOB'
+    accountName: 'CLN Questions'
   },
   telebirr: {
     serviceName: 'Telebirr',
@@ -170,7 +170,7 @@ const PAYMENT_INFO = {
   },
   bankName: 'Commercial Bank of Ethiopia (CBE)',
   accountNumber: '1000253063452',
-  accountName: 'EYOB',
+  accountName: 'CLN Questions',
   telebirrPhone: '0950113361',
   telegramAdmin: '@CLN_AAU_Admin',
   telegramUrl: 'https://t.me/CLN_AAU_Admin'
@@ -197,7 +197,7 @@ async function verifyActiveUser(req, res, next) {
         suspended: true,
         trialExpired: false,
         error: 'Your account has been suspended.',
-        message: 'Your account is suspended. To activate your 1-semester access, complete your payment (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) via CBE account 1000253063452 (EYOB) or Telebirr (0950113361) and send your receipt to @CLN_AAU_Admin on Telegram.',
+        message: 'Your account is suspended. To activate your 1-semester access, complete your payment (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) via CBE account 1000253063452 or Telebirr (0950113361) and send your receipt to @CLN_AAU_Admin on Telegram.',
         supportContact: '@CLN_AAU_Admin',
         telegramUrl: 'https://t.me/CLN_AAU_Admin',
         paymentInfo: PAYMENT_INFO
@@ -223,7 +223,7 @@ async function verifyActiveUser(req, res, next) {
           suspended: true,
           trialExpired: true,
           error: 'Your 3-day free trial has expired.',
-          message: 'Your 72-hour free trial has ended. Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 (EYOB) or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
+          message: 'Your 72-hour free trial has ended. Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
           supportContact: '@CLN_AAU_Admin',
           telegramUrl: 'https://t.me/CLN_AAU_Admin',
           paymentInfo: PAYMENT_INFO
@@ -385,7 +385,7 @@ app.post('/api/auth/login', async (req, res) => {
         suspended: true,
         trialExpired: isTrialExpired,
         error: isTrialExpired ? 'Your 3-day free trial has expired.' : 'Your account has been suspended.',
-        message: 'Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 (EYOB) or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
+        message: 'Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
         supportContact: '@CLN_AAU_Admin',
         telegramUrl: 'https://t.me/CLN_AAU_Admin',
         paymentInfo: PAYMENT_INFO
@@ -445,7 +445,7 @@ app.get('/api/auth/me', authenticateToken, async (req, res) => {
         suspended: true,
         trialExpired: isTrialExpired,
         error: isTrialExpired ? 'Your 3-day free trial has expired.' : 'Your account has been suspended.',
-        message: 'Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 (EYOB) or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
+        message: 'Please choose a semester bundle (Solo: 380 ETB | Dorm Squad of 4: 1,200 ETB | Section Deal of 8: 2,000 ETB) and pay via CBE account 1000253063452 or Telebirr (0950113361), then send your receipt to @CLN_AAU_Admin on Telegram to activate full semester access.',
         supportContact: '@CLN_AAU_Admin',
         telegramUrl: 'https://t.me/CLN_AAU_Admin',
         paymentInfo: PAYMENT_INFO
