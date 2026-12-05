@@ -1050,6 +1050,8 @@ const app = {
     document.getElementById('admin-tab-courses').style.display = tabName === 'courses' ? 'block' : 'none';
     const arenaTab = document.getElementById('admin-tab-arena');
     if (arenaTab) arenaTab.style.display = tabName === 'arena' ? 'block' : 'none';
+    const tgTab = document.getElementById('admin-tab-telegram-ads');
+    if (tgTab) tgTab.style.display = tabName === 'telegram-ads' ? 'block' : 'none';
 
     document.querySelectorAll('.admin-tab-btn').forEach(btn => {
       btn.classList.remove('btn-primary');
@@ -1064,6 +1066,8 @@ const app = {
       this.loadAdminContentTree();
     } else if (tabName === 'arena') {
       this.loadAdminArenaTab();
+    } else if (tabName === 'telegram-ads') {
+      this.loadAdminTelegramAdsTab();
     }
   },
 
@@ -1719,6 +1723,344 @@ const app = {
       if (backBtn) {
         backBtn.style.display = 'none';
       }
+    }
+  },
+
+
+  // ==========================================
+  // TELEGRAM AD AUTOMATION ADMIN CONTROLLER
+  // ==========================================
+  async loadAdminTelegramAdsTab() {
+    try {
+      const data = await API.getTelegramAdsStatus();
+      this.state.telegramAdsData = data;
+
+      // Update EAT Clock
+      const clockEl = document.getElementById('tg-ads-eat-clock');
+      if (clockEl && data.eatNow) {
+        clockEl.innerText = '🕒 ' + data.eatNow.formatted;
+      }
+
+      // Default start/end dates if creating new campaign
+      const idInput = document.getElementById('tg-camp-id');
+      if (idInput && !idInput.value && data.eatNow) {
+        const startEl = document.getElementById('tg-camp-start');
+        const endEl = document.getElementById('tg-camp-end');
+        if (startEl && !startEl.value) startEl.value = data.eatNow.dateStr;
+        if (endEl && !endEl.value) {
+          const d = new Date(Date.now() + 30 * 24 * 3600 * 1000);
+          endEl.value = d.toISOString().slice(0, 10);
+        }
+      }
+
+      // Bot Status Card
+      const statusBadge = document.getElementById('tg-bot-status-badge');
+      const tokenInput = document.getElementById('tg-bot-token-input');
+      const disconnectBtn = document.getElementById('tg-bot-disconnect-btn');
+      const pairingBox = document.getElementById('tg-pairing-box');
+      const pairingStatus = document.getElementById('tg-pairing-status');
+      const pairingLink = document.getElementById('tg-pairing-link');
+      const cronBox = document.getElementById('tg-cron-info-box');
+      const cronCode = document.getElementById('tg-cron-url-code');
+
+      if (data.configured) {
+        if (statusBadge) {
+          statusBadge.innerText = data.botUsername ? ('CONNECTED: @' + data.botUsername) : 'CONNECTED';
+          statusBadge.style.background = '#10b981';
+        }
+        if (tokenInput && data.maskedToken) {
+          tokenInput.placeholder = 'Connected (' + data.maskedToken + ') — paste new token to replace';
+        }
+        if (disconnectBtn) disconnectBtn.style.display = 'inline-block';
+        if (pairingBox) pairingBox.style.display = 'block';
+
+        if (pairingStatus) {
+          pairingStatus.innerHTML = data.ownerLinked
+            ? '<span style="color:#6ee7b7; font-weight:800;">✅ Owner Paired (ID: ' + this.escapeHtml(data.ownerTelegramId) + ')</span><br><span style="font-size:0.76rem; opacity:0.9;">Send any text, photo, PDF, or video to @' + this.escapeHtml(data.botUsername || '') + ' to auto-update!</span>'
+            : '<span style="color:#fde68a; font-weight:700;">⚠️ Not paired yet</span><br><span style="font-size:0.76rem;">Click below &amp; press START in Telegram:</span>';
+        }
+        if (pairingLink && data.pairingLink) {
+          pairingLink.href = data.pairingLink;
+          pairingLink.innerText = data.ownerLinked ? '🔗 Re-open Bot in Telegram' : '📲 Pair My Telegram Account';
+        }
+        if (cronBox && data.cronUrl) {
+          cronBox.style.display = 'block';
+          if (cronCode) cronCode.innerText = data.cronUrl;
+        }
+      } else {
+        if (statusBadge) {
+          statusBadge.innerText = 'NOT CONNECTED';
+          statusBadge.style.background = '#f59e0b';
+        }
+        if (disconnectBtn) disconnectBtn.style.display = 'none';
+        if (pairingBox) pairingBox.style.display = 'none';
+        if (cronBox) cronBox.style.display = 'none';
+      }
+
+      // Render Campaigns
+      const listEl = document.getElementById('tg-campaigns-list');
+      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+      const campaigns = data.campaigns || [];
+
+      if (listEl) {
+        if (campaigns.length === 0) {
+          listEl.innerHTML = `
+            <div style="text-align:center; padding:28px; border:1px dashed var(--border); border-radius:12px; color:var(--text-muted);">
+              No ad campaigns yet. Use the form above to add your first paid business deal!
+            </div>
+          `;
+        } else {
+          listEl.innerHTML = campaigns.map((c) => {
+            const isDefaultTarget = data.activeCampaignId === c.id;
+            const daysText = (c.daysOfWeek || []).map((d) => dayNames[d]).join(', ');
+            const statusColor = c.status === 'ACTIVE' ? '#10b981' : (c.status === 'PAUSED' ? '#f59e0b' : '#64748b');
+            const topicText = c.topicId
+              ? ('Topic #' + c.topicId + (c.topicName ? ' (' + this.escapeHtml(c.topicName) + ')' : ''))
+              : (c.topicName ? this.escapeHtml(c.topicName) : 'Main Chat / General');
+
+            return `
+              <div style="background:#fff; border:1.5px solid ${isDefaultTarget ? '#2563eb' : 'var(--border)'}; border-radius:12px; padding:16px; margin-bottom:12px;">
+                <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+                  <div style="flex:1; min-width:250px;">
+                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                      <strong style="font-size:1.05rem; color:var(--navy);">${this.escapeHtml(c.businessName)}</strong>
+                      <span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:${statusColor}; color:#fff;">${c.status}</span>
+                      ${isDefaultTarget ? '<span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe;">⭐ Bot Auto-Update Target</span>' : ''}
+                    </div>
+                    <div style="font-size:0.83rem; color:var(--text-muted); margin-bottom:6px;">
+                      📢 <strong>Target:</strong> ${this.escapeHtml(c.targetChat)} &bull; ${topicText}<br>
+                      🗓️ <strong>Schedule:</strong> ${daysText} at <strong>${c.postTimeEat} EAT</strong> (${c.startDate || '?'} to ${c.endDate || '?'})<br>
+                      ${c.notes ? '💼 <strong>Notes:</strong> ' + this.escapeHtml(c.notes) + '<br>' : ''}
+                      📊 <strong>Posted:</strong> ${c.postsCount || 0} times ${c.lastPostedAt ? '(Last: ' + new Date(c.lastPostedAt).toLocaleString() + ')' : '(Not posted yet)'}
+                    </div>
+                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; font-size:0.84rem; color:#0f172a;">
+                      <strong>Current Saved Ad:</strong> ${this.escapeHtml(c.adSummary || 'None — send an ad to your bot!')}
+                      ${c.adUpdatedAt ? '<span style="font-size:0.74rem; color:var(--text-muted); margin-left:6px;">(Updated ' + new Date(c.adUpdatedAt).toLocaleString() + ')</span>' : ''}
+                    </div>
+                  </div>
+
+                  <div style="display:flex; flex-direction:column; gap:6px; min-width:165px;">
+                    ${!isDefaultTarget ? `<button class="btn btn-sm btn-secondary" onclick="app.handleSelectTelegramCampaign('${c.id}')">⭐ Set Bot Target</button>` : ''}
+                    <button class="btn btn-sm btn-primary" onclick="app.handlePostTelegramAdNow('${c.id}')">🚀 Test Post Now</button>
+                    <button class="btn btn-sm btn-outline" onclick="app.handleEditTelegramCampaign('${c.id}')">✏️ Edit</button>
+                    <button class="btn btn-sm btn-secondary" onclick="app.handleToggleTelegramCampaignStatus('${c.id}', '${c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'}')">
+                      ${c.status === 'ACTIVE' ? '⏸️ Pause' : '▶️ Resume'}
+                    </button>
+                    <button class="btn btn-sm btn-danger" onclick="app.handleDeleteTelegramCampaign('${c.id}', '${this.escapeHtml(c.businessName)}')">🗑️ Delete</button>
+                  </div>
+                </div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      // Render Logs
+      const logsTbody = document.getElementById('tg-logs-tbody');
+      const logs = data.logs || [];
+      if (logsTbody) {
+        if (logs.length === 0) {
+          logsTbody.innerHTML = '<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:16px;">No automated posts recorded yet.</td></tr>';
+        } else {
+          logsTbody.innerHTML = logs.map((l) => `
+            <tr>
+              <td style="font-size:0.8rem;">${new Date(l.posted_at).toLocaleString()}</td>
+              <td><strong>${this.escapeHtml(l.business_name || '')}</strong></td>
+              <td style="font-size:0.8rem;">${this.escapeHtml(l.target_chat || '')}${l.topic_id ? ' #' + l.topic_id : ''}</td>
+              <td><span style="font-size:0.75rem; font-weight:700; text-transform:uppercase;">${this.escapeHtml(l.ad_type || '')}</span></td>
+              <td><span class="status-badge ${l.status === 'SUCCESS' ? 'status-active' : 'status-suspended'}">${l.status}</span></td>
+              <td style="font-size:0.78rem; color:var(--text-muted);">${l.status === 'SUCCESS' ? ('Msg ID: ' + this.escapeHtml(l.telegram_message_id || '')) : this.escapeHtml(l.error_message || 'Error')}</td>
+            </tr>
+          `).join('');
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load Telegram Ads tab:', err);
+      this.showToast('Failed to load Telegram Ad Manager: ' + err.message, 'error');
+    }
+  },
+
+  async handleConnectTelegramBot() {
+    const input = document.getElementById('tg-bot-token-input');
+    const token = input ? input.value.trim() : '';
+    if (!token) {
+      alert('Please paste your Telegram Bot Token from @BotFather first.');
+      return;
+    }
+    try {
+      const res = await API.connectTelegramAdBot(token);
+      if (input) input.value = '';
+      this.showToast(res.message || 'Bot connected!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to connect bot: ' + err.message);
+    }
+  },
+
+  async handleDisconnectTelegramBot() {
+    if (!confirm('Disconnect your Telegram Ad Bot? Automated posts will stop until reconnected.')) return;
+    try {
+      await API.disconnectTelegramAdBot();
+      this.showToast('Bot disconnected.', 'info');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  copyTelegramCronUrl() {
+    const el = document.getElementById('tg-cron-url-code');
+    const url = el ? el.innerText.trim() : '';
+    if (!url) return;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(url).then(() => {
+        this.showToast('📋 Cron URL copied!', 'success');
+      }).catch(() => prompt('Copy Cron URL:', url));
+    } else {
+      prompt('Copy Cron URL:', url);
+    }
+  },
+
+  async handleSaveTelegramCampaign(e) {
+    e.preventDefault();
+    const id = document.getElementById('tg-camp-id').value.trim();
+    const businessName = document.getElementById('tg-camp-business').value.trim();
+    const targetChat = document.getElementById('tg-camp-target').value.trim();
+    const topicIdRaw = document.getElementById('tg-camp-topic-id').value.trim();
+    const topicName = document.getElementById('tg-camp-topic-name').value.trim();
+    const postTimeEat = document.getElementById('tg-camp-time').value || '13:00';
+    const startDate = document.getElementById('tg-camp-start').value;
+    const endDate = document.getElementById('tg-camp-end').value;
+    const notes = document.getElementById('tg-camp-notes').value.trim();
+    const textVal = document.getElementById('tg-camp-text').value.trim();
+
+    const daysOfWeek = Array.from(document.querySelectorAll('input[name="tg-day"]:checked'))
+      .map((cb) => parseInt(cb.value, 10));
+
+    if (daysOfWeek.length === 0) {
+      alert('Please select at least one day of the week (e.g. Mon, Wed, Fri).');
+      return;
+    }
+
+    const payload = {
+      businessName,
+      targetChat,
+      topicId: topicIdRaw ? parseInt(topicIdRaw, 10) : null,
+      topicName,
+      postTimeEat,
+      startDate,
+      endDate,
+      notes,
+      daysOfWeek
+    };
+
+    try {
+      if (id) {
+        if (textVal) payload.adText = textVal;
+        await API.updateTelegramAdCampaign(id, payload);
+        this.showToast('Campaign updated!', 'success');
+      } else {
+        if (textVal) payload.initialText = textVal;
+        await API.createTelegramAdCampaign(payload);
+        this.showToast('Campaign created! Now forward any ad to your bot to update or post it.', 'success');
+      }
+      this.resetTelegramCampaignForm();
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Error saving campaign: ' + err.message);
+    }
+  },
+
+  handleEditTelegramCampaign(id) {
+    const data = this.state.telegramAdsData;
+    const c = (data && data.campaigns || []).find((x) => x.id === id);
+    if (!c) return;
+
+    document.getElementById('tg-camp-id').value = c.id;
+    document.getElementById('tg-camp-business').value = c.businessName;
+    document.getElementById('tg-camp-target').value = c.targetChat;
+    document.getElementById('tg-camp-topic-id').value = c.topicId || '';
+    document.getElementById('tg-camp-topic-name').value = c.topicName || '';
+    document.getElementById('tg-camp-time').value = c.postTimeEat || '13:00';
+    document.getElementById('tg-camp-start').value = c.startDate || '';
+    document.getElementById('tg-camp-end').value = c.endDate || '';
+    document.getElementById('tg-camp-notes').value = c.notes || '';
+    document.getElementById('tg-camp-text').value = (c.adPayload && c.adPayload.kind === 'text') ? c.adPayload.text : '';
+
+    document.querySelectorAll('input[name="tg-day"]').forEach((cb) => {
+      cb.checked = (c.daysOfWeek || []).includes(parseInt(cb.value, 10));
+    });
+
+    document.getElementById('tg-camp-form-title').innerText = '✏️ Edit Campaign: ' + c.businessName;
+    document.getElementById('tg-camp-submit-btn').innerText = '💾 Update Campaign';
+    document.getElementById('tg-camp-cancel-edit').style.display = 'inline-block';
+    document.getElementById('form-tg-campaign').scrollIntoView({ behavior: 'smooth' });
+  },
+
+  resetTelegramCampaignForm() {
+    document.getElementById('tg-camp-id').value = '';
+    document.getElementById('form-tg-campaign').reset();
+    document.getElementById('tg-camp-target').value = 'https://t.me/CLNfreshman444';
+    document.getElementById('tg-camp-time').value = '13:00';
+    document.querySelectorAll('input[name="tg-day"]').forEach((cb) => {
+      cb.checked = ['1', '3', '5'].includes(cb.value);
+    });
+    document.getElementById('tg-camp-form-title').innerText = '➕ Create Paid Ad Campaign';
+    document.getElementById('tg-camp-submit-btn').innerText = '💾 Save Campaign';
+    document.getElementById('tg-camp-cancel-edit').style.display = 'none';
+  },
+
+  async handleSelectTelegramCampaign(id) {
+    try {
+      const res = await API.selectTelegramAdCampaign(id);
+      this.showToast(res.message || 'Default campaign updated!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async handleToggleTelegramCampaignStatus(id, newStatus) {
+    try {
+      await API.updateTelegramAdCampaign(id, { status: newStatus });
+      this.showToast('Campaign ' + (newStatus === 'ACTIVE' ? 'resumed' : 'paused') + '.', 'info');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async handleDeleteTelegramCampaign(id, name) {
+    if (!confirm('Delete campaign "' + name + '"?')) return;
+    try {
+      await API.deleteTelegramAdCampaign(id);
+      this.showToast('Campaign deleted.', 'info');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async handlePostTelegramAdNow(id) {
+    if (!confirm('Send a test post of this ad to your Telegram group right now?')) return;
+    try {
+      const res = await API.postTelegramAdNow(id);
+      this.showToast(res.message || 'Ad posted!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to post ad: ' + err.message);
+    }
+  },
+
+  async handleRunTelegramCronNow() {
+    try {
+      const res = await API.runTelegramAdsCronNow();
+      const postedCount = res.report && res.report.posted ? res.report.posted.length : 0;
+      const errCount = res.report && res.report.errors ? res.report.errors.length : 0;
+      this.showToast('Scheduler check done: ' + postedCount + ' posted, ' + errCount + ' errors.', errCount > 0 ? 'error' : 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
     }
   },
 

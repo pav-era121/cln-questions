@@ -8,7 +8,8 @@
         "includeFiles": [
           "db/**",
           "public/**",
-          "arenaEngine.js"
+          "arenaEngine.js",
+          "telegramAdsEngine.js"
         ]
       }
     }

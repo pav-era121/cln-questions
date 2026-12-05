@@ -1,0 +1,23 @@
+name: Telegram Ad Scheduler (24/7 Cloud Cron)
+
+on:
+  schedule:
+    # Runs every 15 minutes 24/7 in the cloud
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  trigger-telegram-ads:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger CLN Telegram Ad Scheduler
+        run: |
+          response=$(curl -sS -w "\nHTTP_STATUS:%{http_code}" \
+            -H "x-cln-cron: github-actions-scheduler" \
+            "https://cln-questions.vercel.app/api/cron/telegram-ads")
+          echo "$response"
+          status=$(echo "$response" | tr -d '\r' | sed -n 's/^HTTP_STATUS://p')
+          if [ "$status" != "200" ]; then
+            echo "Scheduler failed with status $status"
+            exit 1
+          fi

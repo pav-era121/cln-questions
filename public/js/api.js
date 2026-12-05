@@ -318,5 +318,61 @@ const API = {
       method: 'POST',
       body: JSON.stringify({ enabled })
     });
+  },
+
+  // TELEGRAM AD AUTOMATION
+  async getTelegramAdsStatus() {
+    return await this.request('/admin/telegram-ads/status');
+  },
+
+  async connectTelegramAdBot(botToken) {
+    return await this.request('/admin/telegram-ads/bot', {
+      method: 'POST',
+      body: JSON.stringify({ botToken })
+    });
+  },
+
+  async disconnectTelegramAdBot() {
+    return await this.request('/admin/telegram-ads/bot', {
+      method: 'DELETE'
+    });
+  },
+
+  async createTelegramAdCampaign(payload) {
+    return await this.request('/admin/telegram-ads/campaigns', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async updateTelegramAdCampaign(id, payload) {
+    return await this.request(`/admin/telegram-ads/campaigns/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async deleteTelegramAdCampaign(id) {
+    return await this.request(`/admin/telegram-ads/campaigns/${id}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async selectTelegramAdCampaign(id) {
+    return await this.request(`/admin/telegram-ads/campaigns/${id}/select`, {
+      method: 'POST'
+    });
+  },
+
+  async postTelegramAdNow(id) {
+    return await this.request(`/admin/telegram-ads/campaigns/${id}/post-now`, {
+      method: 'POST'
+    });
+  },
+
+  async runTelegramAdsCronNow() {
+    return await this.request('/admin/telegram-ads/run-cron', {
+      method: 'POST'
+    });
   }
 };

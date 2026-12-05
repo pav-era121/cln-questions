@@ -1018,6 +1018,7 @@
           <button class="btn btn-primary btn-sm admin-tab-btn" onclick="app.showAdminTab('users')">Students Management</button>
           <button class="btn btn-secondary btn-sm admin-tab-btn" onclick="app.showAdminTab('courses')">Courses & Content CRUD</button>
           <button class="btn btn-secondary btn-sm admin-tab-btn" onclick="app.showAdminTab('arena')">🏆 Sunday Arena Manager</button>
+          <button class="btn btn-secondary btn-sm admin-tab-btn" onclick="app.showAdminTab('telegram-ads')">📢 Telegram Ad Manager</button>
         </div>
 
         <!-- TAB 1: USERS TABLE -->
@@ -1198,6 +1199,168 @@
           <!-- LIVE STATUS & QUICK SUPERVISOR IN ADMIN TAB -->
           <div id="admin-arena-live-monitor" style="border:1px solid var(--border); border-radius:12px; padding:20px;">
             <!-- Dynamically populated -->
+          </div>
+        </div>
+
+        <!-- TAB 4: TELEGRAM AD AUTOMATION MANAGER -->
+        <div id="admin-tab-telegram-ads" class="card" style="display:none; padding:24px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:20px; flex-wrap:wrap; gap:12px;">
+            <div>
+              <h3 style="font-size:1.25rem; font-weight:800; color:var(--navy); margin:0;">📢 Telegram Group Ad Automation</h3>
+              <p style="font-size:0.85rem; color:var(--text-muted); margin:4px 0 0 0;">
+                Automatically post client ads (Text, Images, PDFs, Videos, Albums) on Mon/Wed/Fri at 1:00 PM EAT, and update them anytime from Telegram.
+              </p>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <span id="tg-ads-eat-clock" style="font-size:0.8rem; font-weight:700; color:#1e3a8a; background:#eff6ff; padding:6px 12px; border-radius:20px; border:1px solid #bfdbfe;">🕒 EAT Time: --</span>
+              <button class="btn btn-primary btn-sm" onclick="app.handleRunTelegramCronNow()">⚡ Run Scheduler Check Now</button>
+              <button class="btn btn-secondary btn-sm" onclick="app.loadAdminTelegramAdsTab()">🔄 Refresh</button>
+            </div>
+          </div>
+
+          <!-- STEP 1: BOT CONNECTION & PAIRING -->
+          <div id="tg-ads-bot-card" style="background:linear-gradient(135deg, #0f172a, #1e3a8a); color:#fff; border-radius:12px; padding:20px; margin-bottom:24px;">
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px;">
+              <div style="flex:1; min-width:260px;">
+                <div style="display:flex; align-items:center; gap:10px; margin-bottom:8px;">
+                  <span style="font-size:1.6rem;">🤖</span>
+                  <h4 style="margin:0; font-size:1.05rem; font-weight:800; color:#fff;">Step 1: Connect Your Telegram Ad Bot</h4>
+                  <span id="tg-bot-status-badge" style="font-size:0.72rem; font-weight:800; padding:3px 10px; border-radius:12px; background:#f59e0b; color:#fff;">NOT CONNECTED</span>
+                </div>
+                <p style="margin:0 0 12px; font-size:0.83rem; color:#cbd5e1; line-height:1.5;">
+                  1. Create a bot in Telegram using <a href="https://t.me/BotFather" target="_blank" style="color:#ffd166; font-weight:700;">@BotFather</a> (<code>/newbot</code>) and add it as an <strong>Admin</strong> to your group (<code>@CLNfreshman444</code>) with Post Messages permission.<br>
+                  2. Paste the Bot Token below and click Connect. Then pair your Telegram account so forwarding any ad to the bot updates your campaign automatically!
+                </p>
+
+                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                  <input type="text" id="tg-bot-token-input" class="form-input" placeholder="Paste BotFather token e.g. 7123456789:AAH..." style="flex:1; min-width:240px; background:#fff; color:#0f172a; padding:9px 12px; font-size:0.88rem;">
+                  <button type="button" class="btn btn-sm" style="background:#10b981; color:#fff; font-weight:800; padding:10px 18px;" onclick="app.handleConnectTelegramBot()">🔗 Connect Bot</button>
+                  <button type="button" id="tg-bot-disconnect-btn" class="btn btn-sm btn-danger" style="display:none; padding:10px 14px;" onclick="app.handleDisconnectTelegramBot()">Disconnect</button>
+                </div>
+              </div>
+
+              <div id="tg-pairing-box" style="min-width:250px; background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:14px; display:none;">
+                <div style="font-size:0.75rem; text-transform:uppercase; letter-spacing:0.5px; color:#93c5fd; font-weight:800; margin-bottom:6px;">Telegram Owner Pairing</div>
+                <div id="tg-pairing-status" style="font-size:0.85rem; margin-bottom:10px; color:#fff;"></div>
+                <a id="tg-pairing-link" href="#" target="_blank" class="btn btn-sm" style="background:#ffd166; color:#0f172a; font-weight:800; width:100%; text-align:center; display:inline-block; text-decoration:none; padding:8px 12px;">
+                  📲 Pair My Telegram Account
+                </a>
+                <div style="font-size:0.74rem; color:#cbd5e1; margin-top:8px;">
+                  Inside any group topic, type <code>/here</code> or <code>/bind</code> so the bot learns that exact Topic ID!
+                </div>
+              </div>
+            </div>
+
+            <div id="tg-cron-info-box" style="display:none; margin-top:14px; padding-top:12px; border-top:1px solid rgba(255,255,255,0.15); font-size:0.78rem; color:#cbd5e1;">
+              <strong>⏰ 24/7 Cloud Scheduler:</strong> GitHub Actions automatically checks every ~15 minutes. For exact-to-the-second 1:00 PM EAT posting, you can also paste this Cron URL into free <a href="https://cron-job.org" target="_blank" style="color:#ffd166;">cron-job.org</a>:
+              <div style="display:flex; gap:8px; align-items:center; margin-top:6px; flex-wrap:wrap;">
+                <code id="tg-cron-url-code" style="background:rgba(0,0,0,0.3); padding:4px 8px; border-radius:6px; color:#a7f3d0; word-break:break-all; font-size:0.74rem;"></code>
+                <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.15); color:#fff; padding:4px 10px; font-size:0.74rem;" onclick="app.copyTelegramCronUrl()">📋 Copy URL</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- STEP 2: CREATE / EDIT BUSINESS AD CAMPAIGN -->
+          <div style="background:var(--bg-main); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:24px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:14px; flex-wrap:wrap; gap:8px;">
+              <h4 id="tg-camp-form-title" style="font-size:1.05rem; font-weight:800; color:var(--navy); margin:0;">➕ Create Paid Ad Campaign</h4>
+              <button type="button" id="tg-camp-cancel-edit" class="btn btn-sm btn-secondary" style="display:none;" onclick="app.resetTelegramCampaignForm()">Cancel Edit</button>
+            </div>
+
+            <form id="form-tg-campaign" onsubmit="app.handleSaveTelegramCampaign(event)">
+              <input type="hidden" id="tg-camp-id" value="">
+
+              <div class="grid-3" style="gap:12px; margin-bottom:12px;">
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Business / Advertiser Name *</label>
+                  <input type="text" id="tg-camp-business" class="form-input" style="padding:8px 12px; font-size:0.9rem;" placeholder="e.g. Alpha Academy / Client #1" required>
+                </div>
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Target Telegram Group or Topic Link *</label>
+                  <input type="text" id="tg-camp-target" class="form-input" style="padding:8px 12px; font-size:0.9rem;" value="https://t.me/CLNfreshman444" placeholder="https://t.me/CLNfreshman444 or .../TopicID" required>
+                  <span style="font-size:0.72rem; color:var(--text-muted);">Paste topic link like <code>t.me/CLNfreshman444/12</code> or use <code>/here</code> in Telegram</span>
+                </div>
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Topic ID & Label (Optional)</label>
+                  <div style="display:flex; gap:6px;">
+                    <input type="number" id="tg-camp-topic-id" class="form-input" style="padding:8px 10px; font-size:0.9rem; width:95px;" placeholder="Topic #">
+                    <input type="text" id="tg-camp-topic-name" class="form-input" style="padding:8px 10px; font-size:0.9rem; flex:1;" placeholder="e.g. Selling fish money prep">
+                  </div>
+                </div>
+              </div>
+
+              <div class="grid-3" style="gap:12px; margin-bottom:12px;">
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Posting Time (Ethiopian Time - EAT) *</label>
+                  <input type="time" id="tg-camp-time" class="form-input" style="padding:8px 12px; font-size:0.9rem;" value="13:00" required>
+                  <span style="font-size:0.72rem; color:var(--text-muted);">Default: 13:00 (1:00 PM EAT)</span>
+                </div>
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Start Date *</label>
+                  <input type="date" id="tg-camp-start" class="form-input" style="padding:8px 12px; font-size:0.9rem;" required>
+                </div>
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">End Date (e.g. 1 Month Deal) *</label>
+                  <input type="date" id="tg-camp-end" class="form-input" style="padding:8px 12px; font-size:0.9rem;" required>
+                </div>
+              </div>
+
+              <div style="margin-bottom:12px;">
+                <label class="form-label" style="font-size:0.82rem; display:block; margin-bottom:6px;">Repeat Days of the Week *</label>
+                <div style="display:flex; gap:10px; flex-wrap:wrap;">
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="1" checked> Monday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="2"> Tuesday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="3" checked> Wednesday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="4"> Thursday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="5" checked> Friday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="6"> Saturday</label>
+                  <label style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1px solid var(--border); padding:6px 12px; border-radius:8px; font-size:0.85rem; cursor:pointer;"><input type="checkbox" name="tg-day" value="0"> Sunday</label>
+                </div>
+              </div>
+
+              <div class="grid-2" style="gap:12px; margin-bottom:12px;">
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Client Contact / Deal Notes (Optional)</label>
+                  <input type="text" id="tg-camp-notes" class="form-input" style="padding:8px 12px; font-size:0.9rem;" placeholder="e.g. @client_username • Paid 1 month deal">
+                </div>
+                <div>
+                  <label class="form-label" style="font-size:0.82rem;">Initial Ad Text (or leave blank &amp; forward Image/PDF/Video to Bot)</label>
+                  <textarea id="tg-camp-text" class="form-input" rows="2" style="padding:8px 12px; font-size:0.88rem;" placeholder="Optional text ad — for Images, PDFs, Documents, Videos, or Albums, just forward the ad to your Bot on Telegram!"></textarea>
+                </div>
+              </div>
+
+              <button type="submit" id="tg-camp-submit-btn" class="btn btn-primary btn-sm" style="padding:10px 22px; font-weight:800;">💾 Save Campaign</button>
+            </form>
+          </div>
+
+          <!-- STEP 3: ACTIVE & SCHEDULED CAMPAIGNS LIST -->
+          <div style="margin-bottom:24px;">
+            <h4 style="font-size:1.05rem; font-weight:800; color:var(--navy); margin-bottom:12px;">📋 Business Ad Campaigns</h4>
+            <div id="tg-campaigns-list">
+              <p style="color:var(--text-muted); font-size:0.9rem;">Loading campaigns...</p>
+            </div>
+          </div>
+
+          <!-- STEP 4: DELIVERY LOGS -->
+          <div>
+            <h4 style="font-size:1.05rem; font-weight:800; color:var(--navy); margin-bottom:10px;">📜 Recent Automated Post Logs</h4>
+            <div style="overflow-x:auto; border:1px solid var(--border); border-radius:10px;">
+              <table class="admin-table" style="margin:0;">
+                <thead>
+                  <tr>
+                    <th>Posted Time</th>
+                    <th>Business</th>
+                    <th>Target Group</th>
+                    <th>Type</th>
+                    <th>Status</th>
+                    <th>Details</th>
+                  </tr>
+                </thead>
+                <tbody id="tg-logs-tbody">
+                  <tr><td colspan="6" style="text-align:center; color:var(--text-muted);">No posts recorded yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       </div>

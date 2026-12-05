@@ -7,12 +7,14 @@ const bcrypt = require('bcryptjs');
 const multer = require('multer');
 const db = require('./db/client');
 const arenaEngine = require('./arenaEngine');
+const telegramAdsEngine = require('./telegramAdsEngine');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CLN_QUESTIONS_ETHIOPIA_JWT_SECRET_2026';
 const PORT = process.env.PORT || 3000;
 
-// Initialize Arena Engine
+// Initialize Engines
 arenaEngine.init(db);
+telegramAdsEngine.init(db);
 
 const app = express();
 
@@ -1574,6 +1576,141 @@ app.get('/api/admin/arena/questions', authenticateToken, requireAdmin, async (re
   }
 });
 
+// ==========================================
+// 9. TELEGRAM AD AUTOMATION & BOT WEBHOOK
+// ==========================================
+
+function getPublicOrigin(req) {
+  const proto = req.headers['x-forwarded-proto'] || req.protocol || 'https';
+  const host = req.headers['x-forwarded-host'] || req.get('host');
+  return host ? `${proto}://${host}` : 'https://cln-questions.vercel.app';
+}
+
+// Public Telegram Bot Webhook (receives updates & forwarded ads from Telegram)
+app.post('/api/telegram/webhook', async (req, res) => {
+  try {
+    const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
+    await telegramAdsEngine.handleWebhookUpdate(req.body, secretHeader);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Telegram webhook error:', err.message);
+    res.status(err.status || 200).json({ ok: false, error: err.message });
+  }
+});
+
+// Public 24/7 Cloud Scheduler Endpoint (called by GitHub Actions / cron-job.org)
+app.all('/api/cron/telegram-ads', async (req, res) => {
+  try {
+    await telegramAdsEngine.ensureReady();
+    const cfg = await telegramAdsEngine.getConfig();
+    const providedSecret = req.query.secret || req.headers['x-cron-secret'];
+    const isGitHubScheduler = req.headers['x-cln-cron'] === 'github-actions-scheduler';
+
+    if (!isGitHubScheduler && cfg.cron_secret && providedSecret !== cfg.cron_secret) {
+      return res.status(403).json({ error: 'Invalid cron secret.' });
+    }
+
+    const report = await telegramAdsEngine.runScheduledCheck();
+    res.json({ ok: true, report });
+  } catch (err) {
+    console.error('Telegram ads cron error:', err);
+    res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
+// Admin: Get Telegram Ads Dashboard State
+app.get('/api/admin/telegram-ads/status', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const status = await telegramAdsEngine.getPublicStatus(getPublicOrigin(req));
+    res.json(status);
+  } catch (err) {
+    res.status(500).json({ error: 'Failed to load Telegram Ads status: ' + err.message });
+  }
+});
+
+// Admin: Connect Telegram Bot Token & Auto-Register Webhook
+app.post('/api/admin/telegram-ads/bot', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { botToken } = req.body;
+    const result = await telegramAdsEngine.configureBot(botToken, getPublicOrigin(req));
+    res.json({ message: `Bot @${result.botUsername} connected successfully!`, result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Disconnect Telegram Bot
+app.delete('/api/admin/telegram-ads/bot', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    await telegramAdsEngine.disconnectBot();
+    res.json({ message: 'Telegram bot disconnected.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: Create Ad Campaign
+app.post('/api/admin/telegram-ads/campaigns', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const campaign = await telegramAdsEngine.createCampaign(req.body);
+    res.json({ message: 'Ad campaign created successfully!', campaign });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Update Ad Campaign
+app.put('/api/admin/telegram-ads/campaigns/:id', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const campaign = await telegramAdsEngine.updateCampaign(req.params.id, req.body);
+    res.json({ message: 'Campaign updated successfully.', campaign });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Delete Ad Campaign
+app.delete('/api/admin/telegram-ads/campaigns/:id', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    await telegramAdsEngine.deleteCampaign(req.params.id);
+    res.json({ message: 'Campaign deleted.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: Pin Active Campaign for Telegram Bot Auto-Update
+app.post('/api/admin/telegram-ads/campaigns/:id/select', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const campaign = await telegramAdsEngine.getCampaignById(req.params.id);
+    if (!campaign) return res.status(404).json({ error: 'Campaign not found.' });
+    await telegramAdsEngine.setActiveCampaign(req.params.id);
+    res.json({ message: `"${campaign.businessName}" is now selected for Telegram bot updates.` });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Manually Test-Post a Campaign Immediately
+app.post('/api/admin/telegram-ads/campaigns/:id/post-now', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const result = await telegramAdsEngine.postCampaignNow(req.params.id, { isScheduled: false });
+    res.json({ message: `Posted ad for "${result.campaignName}" successfully!`, result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Run Scheduled Check Immediately
+app.post('/api/admin/telegram-ads/run-cron', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const report = await telegramAdsEngine.runScheduledCheck();
+    res.json({ message: 'Scheduler check completed.', report });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Global Error Handling Middleware (Ensures JSON errors, prevents HTML error responses)
 app.use((err, req, res, next) => {
   console.error('API Error:', err);
@@ -1601,6 +1738,13 @@ if (!process.env.VERCEL) {
     console.log(`URL: http://localhost:${PORT}`);
     console.log(`===================================================`);
   });
+
+  // Check scheduled Telegram ads every 60s when running persistently
+  setInterval(() => {
+    telegramAdsEngine.runScheduledCheck().catch((err) => {
+      console.error('Local Telegram ads scheduler error:', err.message);
+    });
+  }, 60 * 1000);
 }
 
 module.exports = app;
