@@ -994,9 +994,12 @@ class TelegramAdsEngine {
     // 2. Verify sender is the authorized owner (or anonymous admin inside the group)
     if (!isOwnerUser && !isAnonymousGroupAdmin) {
       if (isPrivate) {
+        const msgText = cfg.owner_telegram_id
+          ? '🔒 This bot is private to the paired CLN owner.'
+          : '🔒 Your Telegram account is not paired yet!\n\nBecause this chat was already open earlier, please copy & send your pairing command from CLN Admin Panel > Telegram Ad Manager:\n/start YOUR_PAIRING_CODE';
         await this.callTelegram(botToken, 'sendMessage', {
           chat_id: chatId,
-          text: '🔒 Please pair your account first from the CLN Admin Panel > Telegram Ads tab.'
+          text: msgText
         });
       }
       return;
@@ -1052,7 +1055,29 @@ class TelegramAdsEngine {
     }
 
     // 4. Private Chat Bot Commands
-    if (text === '/campaigns' || text === '/start' || text === '/help') {
+    if (text.startsWith('/here') || text.startsWith('/bind')) {
+      await this.callTelegram(botToken, 'sendMessage', {
+        chat_id: chatId,
+        text:
+          `📍 That command goes inside your Telegram Group!\n\n` +
+          `1. Open your group (@CLNfreshman444)\n` +
+          `2. Tap the exact Topic where you want the ads posted\n` +
+          `3. Type /here inside that Topic and tap Bind!`
+      });
+      return;
+    }
+
+    if (text.startsWith('/')) {
+      if (text.startsWith('/campaigns') || text.startsWith('/start') || text.startsWith('/help')) {
+        // Show campaigns menu below
+      } else {
+        await this.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text: 'Unknown command. Send /campaigns to manage your ads, or send/forward a normal message (Text, Photo, PDF, Video) to update your active ad!'
+        });
+        return;
+      }
+
       const campaigns = await this.listCampaigns();
       if (campaigns.length === 0) {
         await this.callTelegram(botToken, 'sendMessage', {
