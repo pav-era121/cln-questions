@@ -1797,63 +1797,8 @@ const app = {
         if (cronBox) cronBox.style.display = 'none';
       }
 
-      // Render Campaigns
-      const listEl = document.getElementById('tg-campaigns-list');
-      const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-      const campaigns = data.campaigns || [];
-
-      if (listEl) {
-        if (campaigns.length === 0) {
-          listEl.innerHTML = `
-            <div style="text-align:center; padding:28px; border:1px dashed var(--border); border-radius:12px; color:var(--text-muted);">
-              No ad campaigns yet. Use the form above to add your first paid business deal!
-            </div>
-          `;
-        } else {
-          listEl.innerHTML = campaigns.map((c) => {
-            const isDefaultTarget = data.activeCampaignId === c.id;
-            const daysText = (c.daysOfWeek || []).map((d) => dayNames[d]).join(', ');
-            const statusColor = c.status === 'ACTIVE' ? '#10b981' : (c.status === 'PAUSED' ? '#f59e0b' : '#64748b');
-            const topicText = c.topicId
-              ? ('Topic #' + c.topicId + (c.topicName ? ' (' + this.escapeHtml(c.topicName) + ')' : ''))
-              : (c.topicName ? this.escapeHtml(c.topicName) : 'Main Chat / General');
-
-            return `
-              <div style="background:#fff; border:1.5px solid ${isDefaultTarget ? '#2563eb' : 'var(--border)'}; border-radius:12px; padding:16px; margin-bottom:12px;">
-                <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
-                  <div style="flex:1; min-width:250px;">
-                    <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
-                      <strong style="font-size:1.05rem; color:var(--navy);">${this.escapeHtml(c.businessName)}</strong>
-                      <span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:${statusColor}; color:#fff;">${c.status}</span>
-                      ${isDefaultTarget ? '<span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe;">⭐ Bot Auto-Update Target</span>' : ''}
-                    </div>
-                    <div style="font-size:0.83rem; color:var(--text-muted); margin-bottom:6px;">
-                      📢 <strong>Target:</strong> ${this.escapeHtml(c.targetChat)} &bull; ${topicText}<br>
-                      🗓️ <strong>Schedule:</strong> ${daysText} at <strong>${c.postTimeEat} EAT</strong> (${c.startDate || '?'} to ${c.endDate || '?'})<br>
-                      ${c.notes ? '💼 <strong>Notes:</strong> ' + this.escapeHtml(c.notes) + '<br>' : ''}
-                      📊 <strong>Posted:</strong> ${c.postsCount || 0} times ${c.lastPostedAt ? '(Last: ' + new Date(c.lastPostedAt).toLocaleString() + ')' : '(Not posted yet)'}
-                    </div>
-                    <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; font-size:0.84rem; color:#0f172a;">
-                      <strong>Current Saved Ad:</strong> ${this.escapeHtml(c.adSummary || 'None — send an ad to your bot!')}
-                      ${c.adUpdatedAt ? '<span style="font-size:0.74rem; color:var(--text-muted); margin-left:6px;">(Updated ' + new Date(c.adUpdatedAt).toLocaleString() + ')</span>' : ''}
-                    </div>
-                  </div>
-
-                  <div style="display:flex; flex-direction:column; gap:6px; min-width:165px;">
-                    ${!isDefaultTarget ? `<button class="btn btn-sm btn-secondary" onclick="app.handleSelectTelegramCampaign('${c.id}')">⭐ Set Bot Target</button>` : ''}
-                    <button class="btn btn-sm btn-primary" onclick="app.handlePostTelegramAdNow('${c.id}')">🚀 Test Post Now</button>
-                    <button class="btn btn-sm btn-outline" onclick="app.handleEditTelegramCampaign('${c.id}')">✏️ Edit</button>
-                    <button class="btn btn-sm btn-secondary" onclick="app.handleToggleTelegramCampaignStatus('${c.id}', '${c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'}')">
-                      ${c.status === 'ACTIVE' ? '⏸️ Pause' : '▶️ Resume'}
-                    </button>
-                    <button class="btn btn-sm btn-danger" onclick="app.handleDeleteTelegramCampaign('${c.id}', '${this.escapeHtml(c.businessName)}')">🗑️ Delete</button>
-                  </div>
-                </div>
-              </div>
-            `;
-          }).join('');
-        }
-      }
+      // Render Campaigns with Status Filters & Ended Cleanup
+      this.renderTelegramCampaignsList();
 
       // Render Logs
       const logsTbody = document.getElementById('tg-logs-tbody');
@@ -2038,6 +1983,130 @@ const app = {
       await this.loadAdminTelegramAdsTab();
     } catch (err) {
       alert(err.message);
+    }
+  },
+
+  setTelegramAdsFilter(filter) {
+    this.state.telegramAdsFilter = filter || 'ALL';
+    this.renderTelegramCampaignsList();
+  },
+
+  renderTelegramCampaignsList() {
+    const data = this.state.telegramAdsData || {};
+    const campaigns = data.campaigns || [];
+    const filter = this.state.telegramAdsFilter || 'ALL';
+    const counts = {
+      ALL: campaigns.length,
+      ACTIVE: campaigns.filter((c) => c.status === 'ACTIVE').length,
+      PAUSED: campaigns.filter((c) => c.status === 'PAUSED').length,
+      COMPLETED: campaigns.filter((c) => c.status === 'COMPLETED').length
+    };
+
+    document.querySelectorAll('.tg-ads-filter-btn').forEach((btn) => {
+      const f = btn.dataset.filter;
+      const isActive = f === filter;
+      btn.className = 'btn btn-sm tg-ads-filter-btn ' + (isActive ? 'btn-primary' : 'btn-secondary');
+      if (f === 'ALL') btn.innerText = 'All (' + counts.ALL + ')';
+      else if (f === 'ACTIVE') btn.innerText = '🟢 Active (' + counts.ACTIVE + ')';
+      else if (f === 'PAUSED') btn.innerText = '⏸️ Paused (' + counts.PAUSED + ')';
+      else if (f === 'COMPLETED') btn.innerText = '🏁 Ended (' + counts.COMPLETED + ')';
+    });
+
+    const cleanupBtn = document.getElementById('tg-cleanup-ended-btn');
+    if (cleanupBtn) {
+      if (counts.COMPLETED > 0) {
+        cleanupBtn.style.display = 'inline-block';
+        cleanupBtn.innerText = '🧹 Erase All Ended Deals (' + counts.COMPLETED + ')';
+      } else {
+        cleanupBtn.style.display = 'none';
+      }
+    }
+
+    const listEl = document.getElementById('tg-campaigns-list');
+    if (!listEl) return;
+
+    const filtered = filter === 'ALL' ? campaigns : campaigns.filter((c) => c.status === filter);
+    const dayNames = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+    if (campaigns.length === 0) {
+      listEl.innerHTML = `
+        <div style="text-align:center; padding:28px; border:1px dashed var(--border); border-radius:12px; color:var(--text-muted);">
+          No ad campaigns yet. Use the form above to add your first paid business deal!
+        </div>
+      `;
+      return;
+    }
+
+    if (filtered.length === 0) {
+      listEl.innerHTML = `
+        <div style="text-align:center; padding:22px; border:1px dashed var(--border); border-radius:12px; color:var(--text-muted);">
+          No ${filter.toLowerCase()} campaigns right now.
+        </div>
+      `;
+      return;
+    }
+
+    listEl.innerHTML = filtered.map((c) => {
+      const isDefaultTarget = data.activeCampaignId === c.id;
+      const daysText = (c.daysOfWeek || []).map((d) => dayNames[d]).join(', ');
+      const statusColor = c.status === 'ACTIVE' ? '#10b981' : (c.status === 'PAUSED' ? '#f59e0b' : '#64748b');
+      const topicText = c.topicId
+        ? ('Topic #' + c.topicId + (c.topicName ? ' (' + this.escapeHtml(c.topicName) + ')' : ''))
+        : (c.topicName ? this.escapeHtml(c.topicName) : 'Main Chat / General');
+
+      return `
+        <div style="background:#fff; border:1.5px solid ${isDefaultTarget ? '#2563eb' : 'var(--border)'}; border-radius:12px; padding:16px; margin-bottom:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:12px;">
+            <div style="flex:1; min-width:250px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                <strong style="font-size:1.05rem; color:var(--navy);">${this.escapeHtml(c.businessName)}</strong>
+                <span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:${statusColor}; color:#fff;">${c.status}</span>
+                ${isDefaultTarget ? '<span style="font-size:0.7rem; font-weight:800; padding:2px 8px; border-radius:10px; background:#eff6ff; color:#2563eb; border:1px solid #bfdbfe;">⭐ Default Quick Target</span>' : ''}
+              </div>
+              <div style="font-size:0.83rem; color:var(--text-muted); margin-bottom:6px;">
+                📢 <strong>Target:</strong> ${this.escapeHtml(c.targetChat)} &bull; ${topicText}<br>
+                🗓️ <strong>Schedule:</strong> ${daysText} at <strong>${c.postTimeEat} EAT</strong> (${c.startDate || '?'} to ${c.endDate || '?'})<br>
+                ${c.notes ? '💼 <strong>Notes:</strong> ' + this.escapeHtml(c.notes) + '<br>' : ''}
+                📊 <strong>Posted:</strong> ${c.postsCount || 0} times ${c.lastPostedAt ? '(Last: ' + new Date(c.lastPostedAt).toLocaleString() + ')' : '(Not posted yet)'}
+              </div>
+              <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:8px 12px; font-size:0.84rem; color:#0f172a;">
+                <strong>Current Saved Ad:</strong> ${this.escapeHtml(c.adSummary || 'None — send an ad to your bot!')}
+                ${c.adUpdatedAt ? '<span style="font-size:0.74rem; color:var(--text-muted); margin-left:6px;">(Updated ' + new Date(c.adUpdatedAt).toLocaleString() + ')</span>' : ''}
+              </div>
+            </div>
+
+            <div style="display:flex; flex-direction:column; gap:6px; min-width:165px;">
+              <button class="btn btn-sm btn-primary" onclick="app.handlePostTelegramAdNow('${c.id}')">🚀 Test Post Now</button>
+              <button class="btn btn-sm btn-outline" onclick="app.handleEditTelegramCampaign('${c.id}')">✏️ Edit Time / Dates</button>
+              <button class="btn btn-sm btn-secondary" onclick="app.handleToggleTelegramCampaignStatus('${c.id}', '${c.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE'}')">
+                ${c.status === 'ACTIVE' ? '⏸️ Pause' : '▶️ Resume'}
+              </button>
+              <button class="btn btn-sm btn-danger" onclick="app.handleDeleteTelegramCampaign('${c.id}', '${this.escapeHtml(c.businessName)}')">🗑️ Erase Deal</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join('');
+  },
+
+  async handleCleanupCompletedTelegramAds() {
+    const data = this.state.telegramAdsData || {};
+    const ended = (data.campaigns || []).filter((c) => c.status === 'COMPLETED');
+    if (ended.length === 0) {
+      this.showToast('No ended ad deals to erase.', 'info');
+      return;
+    }
+    const names = ended.map((c) => '• ' + c.businessName).join('\n');
+    if (!confirm('Permanently erase ' + ended.length + ' ended ad deal(s)?\n\n' + names)) return;
+    try {
+      const res = await API.cleanupCompletedTelegramAds();
+      this.showToast(res.message || 'Ended deals erased!', 'success');
+      if (this.state.telegramAdsFilter === 'COMPLETED') {
+        this.state.telegramAdsFilter = 'ALL';
+      }
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to cleanup ended deals: ' + err.message);
     }
   },
 

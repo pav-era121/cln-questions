@@ -1679,6 +1679,21 @@ app.delete('/api/admin/telegram-ads/campaigns/:id', authenticateToken, requireAd
   }
 });
 
+// Admin: Erase All Ended / Completed Ad Campaigns
+app.post('/api/admin/telegram-ads/cleanup-completed', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const result = await telegramAdsEngine.cleanupCompletedCampaigns();
+    res.json({
+      message: result.deletedCount > 0
+        ? `Erased ${result.deletedCount} ended ad deal(s)!`
+        : 'No ended ad deals found to erase.',
+      ...result
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
 // Admin: Pin Active Campaign for Telegram Bot Auto-Update
 app.post('/api/admin/telegram-ads/campaigns/:id/select', authenticateToken, requireAdmin, async (req, res) => {
   try {

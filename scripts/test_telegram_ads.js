@@ -84,21 +84,42 @@ async function main() {
   const origGetConfig = engine.getConfig.bind(engine);
   const origCallTg = engine.callTelegram.bind(engine);
   const origEatParts = engine.getEatNowParts.bind(engine);
+  const realCfgBefore = await origGetConfig();
   const sentCalls = [];
+  let created2 = null;
+  let expiredCamp = null;
 
-  engine.getConfig = async () => ({
-    id: 'default',
-    bot_token: 'TEST_TOKEN',
-    bot_username: 'test_bot',
-    owner_telegram_id: '999999',
-    active_campaign_id: created.id
-  });
+  engine.getConfig = async () => {
+    const live = await origGetConfig();
+    return {
+      ...live,
+      bot_token: 'TEST_TOKEN',
+      bot_username: 'test_bot',
+      owner_telegram_id: '999999'
+    };
+  };
   engine.callTelegram = async (token, method, body) => {
     sentCalls.push({ method, body });
     return { message_id: 500 + sentCalls.length };
   };
 
   try {
+    // Make sure test starts without unrelated active/pending contamination
+    await db.prepare("UPDATE telegram_ad_config SET active_campaign_id = ?, pending_action_json = NULL WHERE id = 'default'").run(created.id);
+
+    // 3B. Test Time & End Date Parsers
+    console.log('\n--- TEST 3B: Time & End Date Parsers ---');
+    assert.strictEqual(engine._parseTimeInput('13:00').hhmm, '13:00');
+    assert.strictEqual(engine._parseTimeInput('1:30 PM').hhmm, '13:30');
+    assert.strictEqual(engine._parseTimeInput('9:05 am').hhmm, '09:05');
+    assert.strictEqual(engine._parseTimeInput('2000').hhmm, '20:00');
+    assert.strictEqual(engine._parseTimeInput('25:99').ok, false);
+
+    assert.strictEqual(engine._parseEndDateInput('2027-01-15', '2026-12-05').dateStr, '2027-01-15');
+    assert.strictEqual(engine._parseEndDateInput('+10', '2026-12-05').dateStr, '2026-12-15');
+    assert.strictEqual(engine._parseEndDateInput('2026-02-30', '2026-12-05').ok, false);
+    console.log('✅ Passed time & date parser tests!');
+
     // A. Simulate Sunday 13:00 EAT (NOT Mon/Wed/Fri) -> should NOT post
     engine.getEatNowParts = () => origEatParts(Date.parse('2026-12-06T10:00:00.000Z'));
     let rep = await engine.runScheduledCheck();
@@ -132,7 +153,19 @@ async function main() {
     const wedMsg = sentCalls.find(c => c.body.chat_id === '@CLNfreshman444');
     assert.strictEqual(wedMsg.body.text, 'Initial Ad v1 (Monday)');
 
-    // F. Simulate owner forwarding a PDF Ad update via Bot -> then Friday 13:05 EAT MUST post PDF Ad!
+    // F. Now test MULTI-CLIENT safety (create 2nd client, plus note existing live campaign if any)
+    console.log('\n--- TEST 5: Multi-Client Bot Customer Picker & Per-Customer Edits ---');
+    created2 = await engine.createCampaign({
+      businessName: '__TEST_CLIENT_2_DELETE_ME__',
+      targetChat: 'https://t.me/CLNfreshman444/88',
+      daysOfWeek: [2, 4],
+      postTimeEat: '15:00',
+      startDate: '2026-12-01',
+      endDate: '2027-01-10',
+      initialText: 'Client 2 Original Ad'
+    });
+
+    // Owner forwards PDF ad WITHOUT picking a customer first -> MUST ask with 1-tap buttons & NOT overwrite created or created2!
     sentCalls.length = 0;
     await engine._handleIncomingMessage(await engine.getConfig(), {
       from: { id: 999999 },
@@ -140,24 +173,125 @@ async function main() {
       document: { file_id: 'pdf_v2_file_id', file_name: 'new_ad.pdf' },
       caption: 'Updated Friday PDF Ad!'
     });
-    engine.getEatNowParts = () => origEatParts(Date.parse('2026-12-11T10:05:00.000Z'));
-    rep = await engine.runScheduledCheck();
-    assert.strictEqual(rep.posted.filter(p => p.id === created.id).length, 1);
-    const friMsg = sentCalls.find(c => c.body.chat_id === '@CLNfreshman444');
-    assert.strictEqual(friMsg.method, 'sendDocument');
-    assert.strictEqual(friMsg.body.document, 'pdf_v2_file_id');
-    assert.strictEqual(friMsg.body.caption, 'Updated Friday PDF Ad!');
 
-    console.log('✅ Passed full Mon (post v1) -> Mon retry (blocked) -> Wed (auto-repeat v1) -> Bot PDF update -> Fri (post PDF v2) simulation!');
+    const pickerMsg = sentCalls.find(c => c.method === 'sendMessage' && String(c.body.chat_id) === '999999');
+    assert.ok(pickerMsg && pickerMsg.body.reply_markup, 'Expected 1-tap customer picker keyboard');
+    const c1AfterForward = await engine.getCampaignById(created.id);
+    const c2AfterForward = await engine.getCampaignById(created2.id);
+    assert.strictEqual(c1AfterForward.adPayload.text, 'Initial Ad v1 (Monday)', 'Client 1 must NOT be overwritten!');
+    assert.strictEqual(c2AfterForward.adPayload.text, 'Client 2 Original Ad', 'Client 2 must wait until tapped!');
+
+    // Owner taps the button for Client 2 (`apply:<draftId>:<created2.id>`)
+    const flatButtons = pickerMsg.body.reply_markup.inline_keyboard.flat();
+    const client2Btn = flatButtons.find(b => b.callback_data.endsWith(`:${created2.id}`));
+    assert.ok(client2Btn, 'Expected button for Client 2');
+
+    sentCalls.length = 0;
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_apply_2',
+      from: { id: 999999 },
+      data: client2Btn.callback_data,
+      message: { chat: { id: 999999 }, message_id: 700 }
+    });
+
+    const c2Updated = await engine.getCampaignById(created2.id);
+    assert.strictEqual(c2Updated.adPayload.kind, 'document');
+    assert.strictEqual(c2Updated.adPayload.file_id, 'pdf_v2_file_id');
+    assert.strictEqual((await engine.getCampaignById(created.id)).adPayload.text, 'Initial Ad v1 (Monday)');
+
+    // Test changing time via quick button (`ts:<id>:1800`) and custom typed time (`tt:<id>` -> `'7:45 PM'`)
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_ts',
+      from: { id: 999999 },
+      data: `ts:${created2.id}:1800`,
+      message: { chat: { id: 999999 }, message_id: 701 }
+    });
+    assert.strictEqual((await engine.getCampaignById(created2.id)).postTimeEat, '18:00');
+
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_tt',
+      from: { id: 999999 },
+      data: `tt:${created2.id}`,
+      message: { chat: { id: 999999 }, message_id: 702 }
+    });
+    await engine._handleIncomingMessage(await engine.getConfig(), {
+      from: { id: 999999 },
+      chat: { id: 999999, type: 'private' },
+      text: '7:45 PM'
+    });
+    assert.strictEqual((await engine.getCampaignById(created2.id)).postTimeEat, '19:45');
+
+    // Test changing end date via custom typed date (`et:<id>` -> `'2027-02-20'`)
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_et',
+      from: { id: 999999 },
+      data: `et:${created2.id}`,
+      message: { chat: { id: 999999 }, message_id: 703 }
+    });
+    await engine._handleIncomingMessage(await engine.getConfig(), {
+      from: { id: 999999 },
+      chat: { id: 999999, type: 'private' },
+      text: '2027-02-20'
+    });
+    assert.strictEqual((await engine.getCampaignById(created2.id)).endDate, '2027-02-20');
+
+    // Test toggling day Saturday (`dt:<id>:6`)
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_dt',
+      from: { id: 999999 },
+      data: `dt:${created2.id}:6`,
+      message: { chat: { id: 999999 }, message_id: 704 }
+    });
+    assert.deepStrictEqual((await engine.getCampaignById(created2.id)).daysOfWeek, [2, 4, 6]);
+
+    // Test Rename (`rn:<id>`)
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_rn',
+      from: { id: 999999 },
+      data: `rn:${created2.id}`,
+      message: { chat: { id: 999999 }, message_id: 705 }
+    });
+    await engine._handleIncomingMessage(await engine.getConfig(), {
+      from: { id: 999999 },
+      chat: { id: 999999, type: 'private' },
+      text: '__TEST_CLIENT_2_RENAMED__'
+    });
+    assert.strictEqual((await engine.getCampaignById(created2.id)).businessName, '__TEST_CLIENT_2_RENAMED__');
+
+    // Test Cleanup of Ended Deals
+    console.log('\n--- TEST 6: Cleanup Ended / Completed Deals ---');
+    expiredCamp = await engine.createCampaign({
+      businessName: '__TEST_EXPIRED_DELETE_ME__',
+      targetChat: 'https://t.me/CLNfreshman444',
+      daysOfWeek: [1, 3, 5],
+      postTimeEat: '13:00',
+      startDate: '2026-10-01',
+      endDate: '2026-11-01',
+      initialText: 'Old ended ad'
+    });
+    const cleanRes = await engine.cleanupCompletedCampaigns();
+    assert.ok(cleanRes.deletedNames.includes('__TEST_EXPIRED_DELETE_ME__'), 'Expected expired deal to be deleted');
+    assert.strictEqual(await engine.getCampaignById(expiredCamp.id), null);
+    assert.ok(await engine.getCampaignById(created2.id), 'Active client must NOT be deleted by cleanup');
+
+    console.log('✅ Passed full multi-client picker, bot per-customer edits, and ended-deal cleanup tests!');
   } finally {
     engine.getConfig = origGetConfig;
     engine.callTelegram = origCallTg;
     engine.getEatNowParts = origEatParts;
 
+    // Restore original config pointers
+    await db
+      .prepare("UPDATE telegram_ad_config SET active_campaign_id = ?, pending_action_json = NULL WHERE id = 'default'")
+      .run(realCfgBefore ? (realCfgBefore.active_campaign_id || null) : null);
+
     // Clean up test records from Turso DB
-    await db.prepare('DELETE FROM telegram_ad_logs WHERE campaign_id = ?').run(created.id);
+    const idsToClean = [created.id, created2 && created2.id, expiredCamp && expiredCamp.id].filter(Boolean);
+    for (const tid of idsToClean) {
+      await db.prepare('DELETE FROM telegram_ad_logs WHERE campaign_id = ?').run(tid);
+      await engine.deleteCampaign(tid);
+    }
     await db.prepare("DELETE FROM telegram_ad_drafts WHERE telegram_user_id = '999999'").run();
-    await engine.deleteCampaign(created.id);
     console.log('🧹 Cleaned up temporary test data from Turso DB.');
   }
 

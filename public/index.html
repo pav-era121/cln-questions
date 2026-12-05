@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLN Questions — Practice. Improve. Get Ahead.</title>
-  <link rel="stylesheet" href="/css/style.css?v=1.8">
+  <link rel="stylesheet" href="/css/style.css?v=1.9">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 
@@ -1335,7 +1335,18 @@
 
           <!-- STEP 3: ACTIVE & SCHEDULED CAMPAIGNS LIST -->
           <div style="margin-bottom:24px;">
-            <h4 style="font-size:1.05rem; font-weight:800; color:var(--navy); margin-bottom:12px;">📋 Business Ad Campaigns</h4>
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+              <h4 style="font-size:1.05rem; font-weight:800; color:var(--navy); margin:0;">📋 Business Ad Campaigns</h4>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-sm btn-primary tg-ads-filter-btn" data-filter="ALL" onclick="app.setTelegramAdsFilter('ALL')">All (0)</button>
+                  <button type="button" class="btn btn-sm btn-secondary tg-ads-filter-btn" data-filter="ACTIVE" onclick="app.setTelegramAdsFilter('ACTIVE')">🟢 Active (0)</button>
+                  <button type="button" class="btn btn-sm btn-secondary tg-ads-filter-btn" data-filter="PAUSED" onclick="app.setTelegramAdsFilter('PAUSED')">⏸️ Paused (0)</button>
+                  <button type="button" class="btn btn-sm btn-secondary tg-ads-filter-btn" data-filter="COMPLETED" onclick="app.setTelegramAdsFilter('COMPLETED')">🏁 Ended (0)</button>
+                </div>
+                <button type="button" id="tg-cleanup-ended-btn" class="btn btn-sm btn-danger" style="display:none; font-weight:800;" onclick="app.handleCleanupCompletedTelegramAds()">🧹 Erase All Ended Deals (0)</button>
+              </div>
+            </div>
             <div id="tg-campaigns-list">
               <p style="color:var(--text-muted); font-size:0.9rem;">Loading campaigns...</p>
             </div>
@@ -1480,10 +1491,10 @@
   </div>
 
   <!-- APPLICATION SCRIPTS -->
-  <script src="/js/pwa.js?v=1.8"></script>
-  <script src="/js/api.js?v=1.8"></script>
-  <script src="/js/quiz.js?v=1.8"></script>
-  <script src="/js/arena.js?v=1.8"></script>
-  <script src="/js/app.js?v=1.8"></script>
+  <script src="/js/pwa.js?v=1.9"></script>
+  <script src="/js/api.js?v=1.9"></script>
+  <script src="/js/quiz.js?v=1.9"></script>
+  <script src="/js/arena.js?v=1.9"></script>
+  <script src="/js/app.js?v=1.9"></script>
 </body>
 </html>

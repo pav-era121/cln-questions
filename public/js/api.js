@@ -358,6 +358,12 @@ const API = {
     });
   },
 
+  async cleanupCompletedTelegramAds() {
+    return await this.request('/admin/telegram-ads/cleanup-completed', {
+      method: 'POST'
+    });
+  },
+
   async selectTelegramAdCampaign(id) {
     return await this.request(`/admin/telegram-ads/campaigns/${id}/select`, {
       method: 'POST'
