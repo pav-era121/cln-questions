@@ -2130,6 +2130,33 @@ const app = {
     if (!qz) return;
 
     const badge = document.getElementById('tg-quiz-status-badge');
+    const botBadge = document.getElementById('tg-quiz-bot-badge');
+    const tokenInput = document.getElementById('tg-quiz-bot-token-input');
+    const disconnectBtn = document.getElementById('tg-quiz-bot-disconnect-btn');
+    const openLink = document.getElementById('tg-quiz-bot-open-link');
+    if (botBadge) {
+      if (qz.quizBotConfigured) {
+        botBadge.innerText = qz.quizBotUsername ? ('@' + qz.quizBotUsername) : 'BOT CONNECTED';
+        botBadge.style.background = '#2563eb';
+      } else {
+        botBadge.innerText = 'BOT NOT CONNECTED';
+        botBadge.style.background = '#f59e0b';
+      }
+    }
+    if (tokenInput) {
+      tokenInput.placeholder = qz.maskedQuizToken
+        ? ('Connected (' + qz.maskedQuizToken + ') — paste token to replace')
+        : 'Paste CLN Freshman Tutor Bot Token from @BotFather...';
+    }
+    if (disconnectBtn) disconnectBtn.style.display = qz.quizBotConfigured ? 'inline-block' : 'none';
+    if (openLink) {
+      if (qz.quizPairingLink) {
+        openLink.href = qz.quizPairingLink;
+        openLink.style.display = 'inline-block';
+      } else {
+        openLink.style.display = 'none';
+      }
+    }
     const toggleBtn = document.getElementById('tg-quiz-toggle-btn');
     const statsEl = document.getElementById('tg-quiz-stats-line');
     if (badge) {
@@ -2167,6 +2194,34 @@ const app = {
       courseEl.innerHTML = '<option value="">🔀 Mixed (All ' + courses.length + ' Freshman Courses)</option>' +
         courses.map((c) => '<option value="' + this.escapeHtml(c.id) + '">' + this.escapeHtml(c.name) + ' (' + c.questionCount + ' Qs)</option>').join('');
       courseEl.value = qz.courseId || '';
+    }
+  },
+
+  async handleConnectTelegramQuizBot() {
+    const input = document.getElementById('tg-quiz-bot-token-input');
+    const token = input ? input.value.trim() : '';
+    if (!token) {
+      alert('Please paste your CLN Freshman Tutor Bot Token from @BotFather first.');
+      return;
+    }
+    try {
+      const res = await API.connectTelegramQuizBot(token);
+      if (input) input.value = '';
+      this.showToast(res.message || 'Tutor Bot connected!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to connect Tutor Bot: ' + err.message);
+    }
+  },
+
+  async handleDisconnectTelegramQuizBot() {
+    if (!confirm('Disconnect CLN Freshman Tutor Bot?')) return;
+    try {
+      await API.disconnectTelegramQuizBot();
+      this.showToast('Tutor Bot disconnected.', 'info');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
     }
   },
 

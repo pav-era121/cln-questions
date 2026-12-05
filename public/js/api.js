@@ -382,7 +382,20 @@ const API = {
     });
   },
 
-  // DAILY GROUP QUIZ AUTO-POSTER
+  // DAILY GROUP QUIZ AUTO-POSTER (CLN FRESHMAN TUTOR BOT)
+  async connectTelegramQuizBot(botToken) {
+    return await this.request('/admin/telegram-quiz/bot', {
+      method: 'POST',
+      body: JSON.stringify({ botToken })
+    });
+  },
+
+  async disconnectTelegramQuizBot() {
+    return await this.request('/admin/telegram-quiz/bot', {
+      method: 'DELETE'
+    });
+  },
+
   async updateTelegramQuizConfig(payload) {
     return await this.request('/admin/telegram-quiz/config', {
       method: 'PUT',

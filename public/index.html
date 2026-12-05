@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLN Questions — Practice. Improve. Get Ahead.</title>
-  <link rel="stylesheet" href="/css/style.css?v=2.0">
+  <link rel="stylesheet" href="/css/style.css?v=2.1">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 
@@ -1266,8 +1266,9 @@
               <div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
                   <span style="font-size:1.5rem;">🧠</span>
-                  <h4 style="margin:0; font-size:1.08rem; font-weight:800; color:#fff;">Daily Freshman 5-MCQ Auto-Poster (Group Engagement)</h4>
+                  <h4 style="margin:0; font-size:1.08rem; font-weight:800; color:#fff;">CLN Freshman Tutor Bot — Daily 5-MCQ Auto-Poster</h4>
                   <span id="tg-quiz-status-badge" style="font-size:0.72rem; font-weight:800; padding:3px 10px; border-radius:12px; background:#10b981; color:#fff;">ACTIVE</span>
+                  <span id="tg-quiz-bot-badge" style="font-size:0.72rem; font-weight:800; padding:3px 10px; border-radius:12px; background:#f59e0b; color:#fff;">BOT NOT CONNECTED</span>
                 </div>
                 <p id="tg-quiz-stats-line" style="margin:0; font-size:0.82rem; color:#d1fae5; line-height:1.45;">
                   Automatically extracts fresh MCQs from the CLN Freshman bank and posts interactive quiz polls daily to boost group engagement!
@@ -1276,6 +1277,18 @@
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
                 <button type="button" class="btn btn-sm" style="background:#ffd166; color:#0f172a; font-weight:800; border:none;" onclick="app.handlePostDailyQuizNow()">🚀 Post Questions Now</button>
                 <button type="button" id="tg-quiz-toggle-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.3); font-weight:700;" onclick="app.handleToggleDailyQuizStatus()">⏸️ Pause</button>
+              </div>
+            </div>
+
+            <div style="background:rgba(0,0,0,0.2); border:1px solid rgba(255,255,255,0.18); border-radius:10px; padding:12px; margin-bottom:12px;">
+              <div style="font-size:0.78rem; color:#d1fae5; margin-bottom:8px;">
+                🤖 <strong>Dedicated Tutor Bot:</strong> Connect your <strong>CLN Freshman Tutor</strong> bot token from <code>@BotFather</code> (kept completely separate from your Ad Manager bot) and make sure it is an <strong>Admin</strong> in <code>@CLNfreshman444</code>.
+              </div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+                <input type="text" id="tg-quiz-bot-token-input" class="form-input" placeholder="Paste CLN Freshman Tutor Bot Token from @BotFather..." style="flex:1; min-width:230px; background:#fff; color:#0f172a; padding:8px 10px; font-size:0.85rem;">
+                <button type="button" class="btn btn-sm" style="background:#10b981; color:#fff; font-weight:800; padding:9px 16px;" onclick="app.handleConnectTelegramQuizBot()">🔗 Connect Tutor Bot</button>
+                <button type="button" id="tg-quiz-bot-disconnect-btn" class="btn btn-sm btn-danger" style="display:none; padding:9px 12px;" onclick="app.handleDisconnectTelegramQuizBot()">Disconnect</button>
+                <a id="tg-quiz-bot-open-link" href="#" target="_blank" class="btn btn-sm" style="display:none; background:#ffd166; color:#0f172a; font-weight:800; text-decoration:none; padding:9px 12px;">🤖 Open Tutor Bot</a>
               </div>
             </div>
 
@@ -1566,10 +1579,10 @@
   </div>
 
   <!-- APPLICATION SCRIPTS -->
-  <script src="/js/pwa.js?v=2.0"></script>
-  <script src="/js/api.js?v=2.0"></script>
-  <script src="/js/quiz.js?v=2.0"></script>
-  <script src="/js/arena.js?v=2.0"></script>
-  <script src="/js/app.js?v=2.0"></script>
+  <script src="/js/pwa.js?v=2.1"></script>
+  <script src="/js/api.js?v=2.1"></script>
+  <script src="/js/quiz.js?v=2.1"></script>
+  <script src="/js/arena.js?v=2.1"></script>
+  <script src="/js/app.js?v=2.1"></script>
 </body>
 </html>

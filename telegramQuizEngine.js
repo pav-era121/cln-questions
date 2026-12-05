@@ -45,6 +45,12 @@ class TelegramQuizEngine {
         difficulty TEXT DEFAULT 'ALL',
         poll_mode TEXT DEFAULT 'POLL',
         include_intro INTEGER DEFAULT 1,
+        quiz_bot_token TEXT,
+        quiz_bot_username TEXT,
+        quiz_webhook_secret TEXT,
+        quiz_owner_telegram_id TEXT,
+        quiz_pairing_code TEXT,
+        quiz_pending_action_json TEXT,
         last_posted_at TEXT,
         last_posted_date_eat TEXT,
         total_posts INTEGER DEFAULT 0,
@@ -66,19 +72,46 @@ class TelegramQuizEngine {
       );
     `);
 
+    for (const col of [
+      'quiz_bot_token TEXT',
+      'quiz_bot_username TEXT',
+      'quiz_webhook_secret TEXT',
+      'quiz_owner_telegram_id TEXT',
+      'quiz_pairing_code TEXT',
+      'quiz_pending_action_json TEXT'
+    ]) {
+      try {
+        await this.db.exec(`ALTER TABLE telegram_daily_quiz_config ADD COLUMN ${col};`);
+      } catch (e) {
+        // Column already exists
+      }
+    }
+
     const existing = await this.db
       .prepare('SELECT * FROM telegram_daily_quiz_config WHERE id = ?')
       .get('default');
 
     if (!existing) {
+      const pairingCode = 'qtz_' + crypto.randomBytes(6).toString('hex');
+      const webhookSecret = crypto.randomBytes(16).toString('hex');
       await this.db
         .prepare(`
           INSERT INTO telegram_daily_quiz_config
             (id, status, target_chat, topic_id, topic_name, post_time_eat, questions_per_day,
-             course_id, difficulty, poll_mode, include_intro, total_posts, total_questions_sent, updated_at)
-          VALUES ('default', 'ACTIVE', '@CLNfreshman444', NULL, '', '19:00', 5, NULL, 'ALL', 'POLL', 1, 0, 0, ?)
+             course_id, difficulty, poll_mode, include_intro, quiz_pairing_code, quiz_webhook_secret,
+             total_posts, total_questions_sent, updated_at)
+          VALUES ('default', 'ACTIVE', '@CLNfreshman444', NULL, '', '19:00', 5, NULL, 'ALL', 'POLL', 1, ?, ?, 0, 0, ?)
         `)
-        .run(new Date().toISOString());
+        .run(pairingCode, webhookSecret, new Date().toISOString());
+    } else if (!existing.quiz_pairing_code || !existing.quiz_webhook_secret) {
+      await this.db
+        .prepare(`
+          UPDATE telegram_daily_quiz_config
+          SET quiz_pairing_code = COALESCE(quiz_pairing_code, ?),
+              quiz_webhook_secret = COALESCE(quiz_webhook_secret, ?)
+          WHERE id = 'default'
+        `)
+        .run('qtz_' + crypto.randomBytes(6).toString('hex'), crypto.randomBytes(16).toString('hex'));
     }
   }
 
@@ -92,6 +125,7 @@ class TelegramQuizEngine {
 
   _hydrateConfig(r) {
     if (!r) return null;
+    const token = r.quiz_bot_token || process.env.TELEGRAM_QUIZ_BOT_TOKEN || '';
     return {
       id: r.id,
       status: r.status || 'ACTIVE',
@@ -104,12 +138,97 @@ class TelegramQuizEngine {
       difficulty: r.difficulty || 'ALL',
       pollMode: r.poll_mode || 'POLL',
       includeIntro: Number(r.include_intro !== undefined ? r.include_intro : 1) === 1,
+      quizBotToken: token,
+      quizBotConfigured: Boolean(token),
+      quizBotUsername: r.quiz_bot_username || process.env.TELEGRAM_QUIZ_BOT_USERNAME || '',
+      quizWebhookSecret: r.quiz_webhook_secret || '',
+      quizOwnerTelegramId: r.quiz_owner_telegram_id || '',
+      quizPairingCode: r.quiz_pairing_code || '',
+      quizPendingActionJson: r.quiz_pending_action_json || null,
       lastPostedAt: r.last_posted_at || null,
       lastPostedDateEat: r.last_posted_date_eat || null,
       totalPosts: Number(r.total_posts || 0),
       totalQuestionsSent: Number(r.total_questions_sent || 0),
       updatedAt: r.updated_at || null
     };
+  }
+
+  async configureQuizBot(botToken, publicOrigin) {
+    await this.ensureReady();
+    const cleanToken = (botToken || '').trim();
+    if (!cleanToken || !cleanToken.includes(':')) {
+      throw new Error('Please paste a valid Telegram Bot Token from @BotFather for CLN Freshman Tutor Bot.');
+    }
+
+    const me = await this.adsEngine.callTelegram(cleanToken, 'getMe');
+    const cfg = await this.getQuizConfig();
+    const adCfg = await this.adsEngine.getConfig().catch(() => null);
+    const ownerId = cfg.quizOwnerTelegramId || (adCfg && adCfg.owner_telegram_id) || null;
+    const webhookSecret = cfg.quizWebhookSecret || crypto.randomBytes(16).toString('hex');
+    const pairingCode = cfg.quizPairingCode || ('qtz_' + crypto.randomBytes(6).toString('hex'));
+
+    await this.db
+      .prepare(`
+        UPDATE telegram_daily_quiz_config
+        SET quiz_bot_token = ?, quiz_bot_username = ?, quiz_webhook_secret = ?,
+            quiz_pairing_code = ?, quiz_owner_telegram_id = ?, updated_at = ?
+        WHERE id = 'default'
+      `)
+      .run(cleanToken, me.username || null, webhookSecret, pairingCode, ownerId, new Date().toISOString());
+
+    let webhookSet = false;
+    let webhookNote = '';
+    const origin = (publicOrigin || '').replace(/\/+$/, '');
+    if (origin.startsWith('https://')) {
+      await this.adsEngine.callTelegram(cleanToken, 'setWebhook', {
+        url: `${origin}/api/telegram/quiz-webhook`,
+        secret_token: webhookSecret,
+        allowed_updates: ['message', 'callback_query']
+      });
+      webhookSet = true;
+      webhookNote = `Webhook connected to ${origin}/api/telegram/quiz-webhook`;
+    }
+
+    try {
+      await this.adsEngine.callTelegram(cleanToken, 'setMyCommands', {
+        commands: [
+          { command: 'quiz', description: 'Daily 5-MCQ group quiz settings & post now' },
+          { command: 'here', description: 'Bind Daily Quiz to current Group Topic' },
+          { command: 'cancel', description: 'Cancel current prompt' },
+          { command: 'help', description: 'How the daily tutor quiz works' }
+        ]
+      });
+    } catch (e) {
+      // Non-critical
+    }
+
+    return {
+      botUsername: me.username,
+      botName: me.first_name,
+      webhookSet,
+      webhookNote,
+      ownerLinked: Boolean(ownerId),
+      pairingLink: me.username ? `https://t.me/${me.username}?start=${pairingCode}` : null
+    };
+  }
+
+  async disconnectQuizBot() {
+    await this.ensureReady();
+    const cfg = await this.getQuizConfig();
+    if (cfg && cfg.quizBotToken) {
+      try {
+        await this.adsEngine.callTelegram(cfg.quizBotToken, 'deleteWebhook', {});
+      } catch (e) {
+        // Ignore
+      }
+    }
+    await this.db
+      .prepare(`
+        UPDATE telegram_daily_quiz_config
+        SET quiz_bot_token = NULL, quiz_bot_username = NULL, quiz_pending_action_json = NULL, updated_at = ?
+        WHERE id = 'default'
+      `)
+      .run(new Date().toISOString());
   }
 
   async listAvailableCourses() {
@@ -165,8 +284,17 @@ class TelegramQuizEngine {
       `)
       .all();
 
+    const { quizBotToken, quizWebhookSecret, quizPendingActionJson, ...safeCfg } = cfg;
+    const maskedQuizToken = quizBotToken ? `${quizBotToken.slice(0, 6)}...${quizBotToken.slice(-4)}` : '';
+    const quizPairingLink = cfg.quizBotUsername && cfg.quizPairingCode
+      ? `https://t.me/${cfg.quizBotUsername}?start=${cfg.quizPairingCode}`
+      : null;
+
     return {
-      ...cfg,
+      ...safeCfg,
+      maskedQuizToken,
+      quizPairingLink,
+      quizOwnerLinked: Boolean(cfg.quizOwnerTelegramId),
       courseName: selectedCourse ? selectedCourse.name : 'Mixed (All Freshman Courses)',
       courseShortName: selectedCourse ? selectedCourse.shortName : 'Mixed All Courses',
       courses,
@@ -508,12 +636,12 @@ class TelegramQuizEngine {
 
   async postDailyQuizNow(options = { isScheduled: false }) {
     await this.ensureReady();
-    const botCfg = await this.adsEngine.getConfig();
-    if (!botCfg || !botCfg.bot_token) {
-      throw new Error('Connect your Telegram Bot first.');
+    const quizCfg = await this.getQuizConfig();
+    if (!quizCfg || !quizCfg.quizBotToken) {
+      throw new Error('Connect your CLN Freshman Tutor Bot token first (in Admin Panel > Telegram Ad & Quiz Manager).');
     }
 
-    const quizCfg = await this.getQuizConfig();
+    const botToken = quizCfg.quizBotToken;
     const targetChat = options.targetChatOverride || quizCfg.targetChat;
     const topicId = options.topicIdOverride !== undefined ? options.topicIdOverride : quizCfg.topicId;
     const picked = await this.pickDailyQuestions(quizCfg);
@@ -535,7 +663,7 @@ class TelegramQuizEngine {
         `🗓️ Date: ${eatNow.dateStr}\n\n` +
         `👇 Tap your answers below to see instant scores & explanations!`;
 
-      await this.adsEngine.callTelegram(botCfg.bot_token, 'sendMessage', {
+      await this.adsEngine.callTelegram(botToken, 'sendMessage', {
         chat_id: targetChat,
         text: introText,
         reply_markup: {
@@ -549,7 +677,7 @@ class TelegramQuizEngine {
     for (let i = 0; i < picked.length; i++) {
       const q = picked[i];
       const res = await this.sendQuestionToTelegram(
-        botCfg.bot_token,
+        botToken,
         targetChat,
         topicId,
         q,
@@ -626,15 +754,14 @@ class TelegramQuizEngine {
 
   async runScheduledCheck() {
     await this.ensureReady();
-    const botCfg = await this.adsEngine.getConfig();
+    const quizCfg = await this.getQuizConfig();
     const eatNow = this.adsEngine.getEatNowParts();
 
-    if (!botCfg || !botCfg.bot_token) {
-      return { skipped: true, reason: 'Bot not configured', eatNow };
+    if (!quizCfg || !quizCfg.quizBotToken) {
+      return { skipped: true, reason: 'Tutor Bot token not connected yet', eatNow };
     }
 
-    const quizCfg = await this.getQuizConfig();
-    if (!quizCfg || quizCfg.status !== 'ACTIVE') {
+    if (quizCfg.status !== 'ACTIVE') {
       return { skipped: true, reason: 'Daily Quiz is paused', eatNow };
     }
 
@@ -646,7 +773,6 @@ class TelegramQuizEngine {
       return { skipped: true, reason: `Waiting until ${quizCfg.postTimeEat} EAT`, eatNow };
     }
 
-    // Atomic daily lock before calling Telegram
     const claim = await this.db
       .prepare(`
         UPDATE telegram_daily_quiz_config
@@ -659,13 +785,15 @@ class TelegramQuizEngine {
       return { skipped: true, reason: 'Locked by concurrent run', eatNow };
     }
 
+    const notifyOwnerId = quizCfg.quizOwnerTelegramId || ((await this.adsEngine.getConfig().catch(() => null)) || {}).owner_telegram_id;
+
     try {
       const res = await this.postDailyQuizNow({ isScheduled: true });
 
-      if (botCfg.owner_telegram_id) {
+      if (notifyOwnerId) {
         const topicLabel = quizCfg.topicName ? ` (${quizCfg.topicName})` : (quizCfg.topicId ? ` (Topic #${quizCfg.topicId})` : '');
-        await this.adsEngine.callTelegram(botCfg.bot_token, 'sendMessage', {
-          chat_id: botCfg.owner_telegram_id,
+        await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
+          chat_id: notifyOwnerId,
           text:
             `🧠 Daily Quiz Auto-Posted!\n\n` +
             `✅ Sent ${res.count} MCQs to ${res.targetChat}${topicLabel}\n` +
@@ -681,14 +809,424 @@ class TelegramQuizEngine {
         .run()
         .catch(() => {});
 
-      if (botCfg.owner_telegram_id) {
-        await this.adsEngine.callTelegram(botCfg.bot_token, 'sendMessage', {
-          chat_id: botCfg.owner_telegram_id,
-          text: `⚠️ Failed to auto-post Daily Quiz to ${quizCfg.targetChat}:\n${err.message}`
+      if (notifyOwnerId) {
+        await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
+          chat_id: notifyOwnerId,
+          text: `⚠️ Failed to auto-post Daily Quiz to ${quizCfg.targetChat}:\n${err.message}\n\nMake sure your CLN Freshman Tutor bot is an Admin in that group with Post Messages permission.`
         }).catch(() => {});
       }
 
       return { error: err.message, eatNow };
+    }
+  }
+
+  // ==========================================
+  // TUTOR BOT WEBHOOK & INTERACTIVE CONTROLS
+  // ==========================================
+  async _setPendingAction(actionObj) {
+    const raw = actionObj ? JSON.stringify(actionObj) : null;
+    await this.db
+      .prepare('UPDATE telegram_daily_quiz_config SET quiz_pending_action_json = ?, updated_at = ? WHERE id = ?')
+      .run(raw, new Date().toISOString(), 'default');
+  }
+
+  async _clearPendingAction() {
+    await this._setPendingAction(null);
+  }
+
+  _getPendingAction(quizCfg) {
+    if (!quizCfg || !quizCfg.quizPendingActionJson) return null;
+    try {
+      return JSON.parse(quizCfg.quizPendingActionJson);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async _isAuthorizedOwner(quizCfg, fromId) {
+    if (!fromId) return false;
+    if (quizCfg.quizOwnerTelegramId && String(quizCfg.quizOwnerTelegramId) === String(fromId)) {
+      return true;
+    }
+    const adCfg = await this.adsEngine.getConfig().catch(() => null);
+    if (adCfg && adCfg.owner_telegram_id && String(adCfg.owner_telegram_id) === String(fromId)) {
+      await this.db
+        .prepare('UPDATE telegram_daily_quiz_config SET quiz_owner_telegram_id = ? WHERE id = ?')
+        .run(String(fromId), 'default')
+        .catch(() => {});
+      return true;
+    }
+    return false;
+  }
+
+  async handleQuizWebhookUpdate(update, secretHeader) {
+    await this.ensureReady();
+    const quizCfg = await this.getQuizConfig();
+    if (!quizCfg || !quizCfg.quizBotToken) return;
+
+    if (quizCfg.quizWebhookSecret && secretHeader !== quizCfg.quizWebhookSecret) {
+      const err = new Error('Invalid Telegram quiz webhook secret');
+      err.status = 403;
+      throw err;
+    }
+
+    if (update.callback_query) {
+      await this._handleQuizCallbackQuery(quizCfg, update.callback_query);
+      return;
+    }
+
+    if (update.message) {
+      await this._handleQuizIncomingMessage(quizCfg, update.message);
+    }
+  }
+
+  async _handleQuizIncomingMessage(quizCfg, msg) {
+    const botToken = quizCfg.quizBotToken;
+    const fromId = msg.from ? String(msg.from.id) : null;
+    const chatId = String(msg.chat.id);
+    const isPrivate = msg.chat.type === 'private';
+    const text = (msg.text || '').trim();
+
+    if (isPrivate && text.startsWith('/start')) {
+      const code = text.split(/\s+/)[1] || '';
+      if (code && quizCfg.quizPairingCode && code === quizCfg.quizPairingCode) {
+        await this.db
+          .prepare('UPDATE telegram_daily_quiz_config SET quiz_owner_telegram_id = ?, quiz_pending_action_json = NULL, updated_at = ? WHERE id = ?')
+          .run(fromId, new Date().toISOString(), 'default');
+        await this._renderDailyQuizCard(botToken, chatId, null, '✅ Paired! You can now control the Daily 5-MCQ Quiz right here.');
+        return;
+      }
+    }
+
+    const isOwner = await this._isAuthorizedOwner(quizCfg, fromId);
+    const isAnonymousGroupAdmin = !isPrivate && msg.sender_chat && String(msg.sender_chat.id) === chatId;
+
+    if (!isOwner && !isAnonymousGroupAdmin) {
+      if (isPrivate) {
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text:
+            `👋 Welcome to CLN Freshman Tutor Bot!\n\n` +
+            `Every day I post 5 practice MCQs into @CLNfreshman444 to help Ethiopian University Freshmen prepare for exams.\n\n` +
+            `🌐 Practice 5,000+ MCQs online anytime:`,
+          reply_markup: {
+            inline_keyboard: [[{ text: '🚀 Open CLN Questions Platform', url: 'https://cln-questions.vercel.app' }]]
+          }
+        });
+      }
+      return;
+    }
+
+    // Group Topic Binding (`/here` or `/bind`)
+    if (!isPrivate) {
+      if (text.startsWith('/here') || text.startsWith('/bind')) {
+        const rawThreadId = msg.message_thread_id ? Number(msg.message_thread_id) : null;
+        const threadId = rawThreadId && rawThreadId > 1 ? rawThreadId : null;
+        const replyThreadProps = threadId ? { message_thread_id: threadId } : {};
+        const groupTarget = msg.chat.username ? `@${msg.chat.username}` : chatId;
+
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          ...replyThreadProps,
+          text:
+            `📍 Tutor Quiz Group Detected!\n` +
+            `Group: ${groupTarget}\n` +
+            `Topic ID: ${threadId || 'General / Main Chat'}\n\n` +
+            `Tap below to post the daily 5 Freshman MCQs into this exact topic:`,
+          reply_markup: {
+            inline_keyboard: [[{ text: '🧠 Bind Daily 5-MCQ Quiz Here', callback_data: `qz:bind:${threadId || 0}` }]]
+          }
+        });
+      }
+      return;
+    }
+
+    // Private Chat Owner Commands
+    if (text.startsWith('/')) {
+      const cmd = text.split(/\s+/)[0].split('@')[0].toLowerCase();
+
+      if (cmd === '/cancel') {
+        await this._clearPendingAction();
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text: '❌ Cancelled. Send /quiz anytime to manage the Daily 5-MCQ Quiz.'
+        });
+        return;
+      }
+
+      if (cmd === '/here' || cmd === '/bind') {
+        await this._clearPendingAction();
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text:
+            `📍 Send /here inside your Telegram Group (@CLNfreshman444) under the exact Topic where you want the daily 5 MCQs posted, then tap Bind!`
+        });
+        return;
+      }
+
+      if (cmd === '/quiz' || cmd === '/start' || cmd === '/help') {
+        await this._clearPendingAction();
+        await this._renderDailyQuizCard(botToken, chatId);
+        return;
+      }
+
+      await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+        chat_id: chatId,
+        text: 'Send /quiz to open the Daily 5-MCQ control panel, or /cancel.'
+      });
+      return;
+    }
+
+    // Check pending time input
+    const pending = this._getPendingAction(quizCfg);
+    if (pending && pending.kind === 'quiz_set_time') {
+      const parsed = this.adsEngine._parseTimeInput(text);
+      if (!parsed.ok) {
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text: `⚠️ ${parsed.error}\n\nTry again (e.g. 19:00 or 7:30 PM), or send /cancel:`
+        });
+        return;
+      }
+      await this.updateQuizConfig({ postTimeEat: parsed.hhmm });
+      await this._clearPendingAction();
+      await this._renderDailyQuizCard(botToken, chatId, null, `✅ Daily Quiz time updated to ${parsed.hhmm} EAT!`);
+      return;
+    }
+
+    await this._renderDailyQuizCard(botToken, chatId);
+  }
+
+  async _renderDailyQuizCard(botToken, chatId, messageId = null, notice = '') {
+    const qz = await this.getPublicQuizStatus();
+    const statusLabel = qz.status === 'ACTIVE' ? '🟢 ACTIVE' : '⏸️ PAUSED';
+    const topicLabel = qz.topicId ? `Topic #${qz.topicId}${qz.topicName ? ` (${qz.topicName})` : ''}` : (qz.topicName || 'General Chat');
+    const modeLabel = qz.pollMode === 'TEXT' ? '📝 Text MCQ (Spoiler)' : '📊 Interactive Quiz Poll';
+    const remaining = Math.max(0, (qz.bankTotalCount || 0) - (qz.usedQuestionsCount || 0));
+
+    const headerNotice = notice ? `${notice}\n\n` : '';
+    const text =
+      `${headerNotice}` +
+      `🧠 CLN Freshman Tutor — Daily MCQ Poster\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `📌 Status: ${statusLabel}\n` +
+      `📢 Target: ${qz.targetChat} (${topicLabel})\n` +
+      `🕒 Daily Time: ${qz.postTimeEat} EAT\n` +
+      `🔢 Questions / Day: ${qz.questionsPerDay} MCQs\n` +
+      `📚 Course Focus: ${qz.courseName}\n` +
+      `📊 Format: ${modeLabel}\n` +
+      `📈 Progress: ${qz.totalPosts} days sent • ${qz.usedQuestionsCount}/${qz.bankTotalCount} Qs used (${remaining} fresh left)`;
+
+    const keyboard = [
+      [{ text: `🚀 Post ${qz.questionsPerDay} Questions Now`, callback_data: 'qz:now' }],
+      [
+        { text: `🕒 Time (${qz.postTimeEat})`, callback_data: 'qz:tm' },
+        { text: `🔢 Count (${qz.questionsPerDay}/day)`, callback_data: 'qz:cnt' }
+      ],
+      [
+        { text: `📚 Course (${qz.courseShortName})`, callback_data: 'qz:crs' },
+        { text: qz.status === 'ACTIVE' ? '⏸️ Pause Daily Quiz' : '▶️ Resume Daily Quiz', callback_data: 'qz:tg' }
+      ],
+      [
+        { text: qz.pollMode === 'TEXT' ? '📊 Switch to Quiz Polls' : '📝 Switch to Text Mode', callback_data: 'qz:md' },
+        { text: '🔁 Reset Asked Qs', callback_data: 'qz:rst' }
+      ]
+    ];
+
+    await this.adsEngine._sendOrEditMessage(botToken, chatId, messageId, text, keyboard);
+  }
+
+  async _handleQuizCallbackQuery(quizCfg, query) {
+    const botToken = quizCfg.quizBotToken;
+    const fromId = String(query.from.id);
+    const data = query.data || '';
+    const msg = query.message;
+    const chatId = msg.chat.id;
+    const msgId = msg.message_id;
+
+    const ack = (text = '', alert = false) =>
+      this.adsEngine.callTelegram(botToken, 'answerCallbackQuery', {
+        callback_query_id: query.id,
+        ...(text ? { text } : {}),
+        ...(alert ? { show_alert: true } : {})
+      }).catch(() => {});
+
+    const isOwner = await this._isAuthorizedOwner(quizCfg, fromId);
+    if (!isOwner) {
+      await ack('Only the channel owner can change quiz settings.', true);
+      return;
+    }
+
+    const parts = data.split(':');
+    const sub = parts[1];
+
+    try {
+      if (sub === 'bind') {
+        const threadId = Number(parts[2]) > 0 ? Number(parts[2]) : null;
+        const groupTarget = msg.chat.username ? `@${msg.chat.username}` : String(msg.chat.id);
+        await this.updateQuizConfig({ targetChat: groupTarget, topicId: threadId });
+        await ack('Daily Quiz bound to this topic!');
+        await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          ...(threadId ? { message_thread_id: threadId } : {}),
+          text: `🧠 Daily 5-MCQ Freshman Quiz will now auto-post here (${groupTarget}${threadId ? `, Topic #${threadId}` : ''})!`
+        });
+        return;
+      }
+
+      if (sub === 'card') {
+        await this._clearPendingAction();
+        await ack();
+        await this._renderDailyQuizCard(botToken, chatId, msgId);
+        return;
+      }
+
+      if (sub === 'now') {
+        await ack(`Sending ${quizCfg.questionsPerDay} MCQs to ${quizCfg.targetChat}...`);
+        const res = await this.postDailyQuizNow({ isScheduled: false });
+        await this._renderDailyQuizCard(
+          botToken,
+          chatId,
+          msgId,
+          `🚀 Posted ${res.count} MCQs (${res.focusLabel}) to ${res.targetChat}${res.topicId ? ` Topic #${res.topicId}` : ''}!`
+        );
+        return;
+      }
+
+      if (sub === 'tg') {
+        const nextStatus = quizCfg.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+        await this.updateQuizConfig({ status: nextStatus });
+        await ack(nextStatus === 'ACTIVE' ? 'Daily Quiz resumed!' : 'Daily Quiz paused');
+        await this._renderDailyQuizCard(
+          botToken,
+          chatId,
+          msgId,
+          nextStatus === 'ACTIVE' ? '▶️ Daily Quiz is now ACTIVE!' : '⏸️ Daily Quiz is PAUSED.'
+        );
+        return;
+      }
+
+      if (sub === 'md') {
+        const nextMode = quizCfg.pollMode === 'TEXT' ? 'POLL' : 'TEXT';
+        await this.updateQuizConfig({ pollMode: nextMode });
+        await ack(`Mode: ${nextMode === 'POLL' ? 'Interactive Polls' : 'Text MCQ'}`);
+        await this._renderDailyQuizCard(botToken, chatId, msgId);
+        return;
+      }
+
+      if (sub === 'rst') {
+        const res = await this.resetQuizHistory(quizCfg.courseId || null);
+        await ack(`Reset ${res.cleared} used question records`);
+        await this._renderDailyQuizCard(botToken, chatId, msgId, `🔁 Cleared ${res.cleared} asked question record(s) — full question bank is fresh again!`);
+        return;
+      }
+
+      if (sub === 'tm') {
+        await ack();
+        const presets = [
+          ['08:00', '10:00', '12:00'],
+          ['14:00', '16:00', '18:00'],
+          ['19:00', '20:00', '21:00']
+        ];
+        const keyboard = presets.map((row) =>
+          row.map((t) => ({
+            text: `${quizCfg.postTimeEat === t ? '✅ ' : ''}${t}`,
+            callback_data: `qz:ts:${t.replace(':', '')}`
+          }))
+        );
+        keyboard.push([{ text: '⌨️ Type Custom Time (EAT)', callback_data: 'qz:tt' }]);
+        keyboard.push([{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]);
+        await this.adsEngine._sendOrEditMessage(
+          botToken,
+          chatId,
+          msgId,
+          `🕒 Select Daily Quiz Time (EAT)\n\nCurrent: ${quizCfg.postTimeEat} EAT`,
+          keyboard
+        );
+        return;
+      }
+
+      if (sub === 'ts') {
+        const hhmmRaw = parts[2] || '1900';
+        const hhmm = `${hhmmRaw.slice(0, 2)}:${hhmmRaw.slice(2, 4)}`;
+        await this.updateQuizConfig({ postTimeEat: hhmm });
+        await ack(`Quiz time set to ${hhmm} EAT`);
+        await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Daily Quiz time set to ${hhmm} EAT!`);
+        return;
+      }
+
+      if (sub === 'tt') {
+        await this._setPendingAction({ kind: 'quiz_set_time' });
+        await ack();
+        await this.adsEngine._sendOrEditMessage(
+          botToken,
+          chatId,
+          msgId,
+          `⌨️ Type Daily Quiz Posting Time (Ethiopian Time)\n\nExamples: 19:00, 7:30 PM, or 10:00 AM\n(Send /cancel to cancel)`,
+          [[{ text: '❌ Cancel', callback_data: 'qz:card' }]]
+        );
+        return;
+      }
+
+      if (sub === 'cnt') {
+        await ack();
+        const opts = [1, 3, 5, 8, 10];
+        const row = opts.map((n) => ({
+          text: `${quizCfg.questionsPerDay === n ? '✅ ' : ''}${n} Qs`,
+          callback_data: `qz:sn:${n}`
+        }));
+        await this.adsEngine._sendOrEditMessage(
+          botToken,
+          chatId,
+          msgId,
+          `🔢 How many MCQs should be posted every day?\n\nCurrent: ${quizCfg.questionsPerDay} questions/day`,
+          [row, [{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]]
+        );
+        return;
+      }
+
+      if (sub === 'sn') {
+        const n = parseInt(parts[2], 10) || 5;
+        await this.updateQuizConfig({ questionsPerDay: n });
+        await ack(`Set to ${n} questions/day`);
+        await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Daily count set to ${n} MCQs per day!`);
+        return;
+      }
+
+      if (sub === 'crs') {
+        const courses = await this.listAvailableCourses();
+        await ack();
+        const keyboard = [
+          [{ text: `${!quizCfg.courseId ? '✅ ' : ''}🔀 Mixed (All ${courses.length} Freshman Courses)`, callback_data: 'qz:sc:ALL' }]
+        ];
+        for (let i = 0; i < courses.length; i += 2) {
+          const pair = [courses[i], courses[i + 1]].filter(Boolean).map((c) => ({
+            text: `${quizCfg.courseId === c.id ? '✅ ' : ''}${c.shortName} (${c.questionCount})`,
+            callback_data: `qz:sc:${c.id}`
+          }));
+          keyboard.push(pair);
+        }
+        keyboard.push([{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]);
+        await this.adsEngine._sendOrEditMessage(
+          botToken,
+          chatId,
+          msgId,
+          `📚 Choose Course Focus for Daily MCQs\n\nPick a specific Freshman course or keep "Mixed" to rotate questions across all subjects:`,
+          keyboard
+        );
+        return;
+      }
+
+      if (sub === 'sc') {
+        const raw = parts[2];
+        const courseId = !raw || raw === 'ALL' ? '' : raw;
+        const updated = await this.updateQuizConfig({ courseId });
+        await ack(`Course: ${updated.courseShortName}`);
+        await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Course focus set to: ${updated.courseName}`);
+        return;
+      }
+    } catch (err) {
+      await ack(err.message || 'Error occurred', true);
     }
   }
 }

@@ -1600,6 +1600,18 @@ app.post('/api/telegram/webhook', async (req, res) => {
   }
 });
 
+// Public CLN Freshman Tutor Bot Webhook (receives /quiz & /here commands for Daily 5-MCQ Quiz)
+app.post('/api/telegram/quiz-webhook', async (req, res) => {
+  try {
+    const secretHeader = req.headers['x-telegram-bot-api-secret-token'];
+    await telegramQuizEngine.handleQuizWebhookUpdate(req.body, secretHeader);
+    res.json({ ok: true });
+  } catch (err) {
+    console.error('Telegram quiz webhook error:', err.message);
+    res.status(err.status || 200).json({ ok: false, error: err.message });
+  }
+});
+
 // Public 24/7 Cloud Scheduler Endpoint (called by GitHub Actions / cron-job.org)
 app.all('/api/cron/telegram-ads', async (req, res) => {
   try {
@@ -1738,6 +1750,27 @@ app.put('/api/admin/telegram-quiz/config', authenticateToken, requireAdmin, asyn
     res.json({ message: 'Daily Quiz settings saved!', dailyQuiz });
   } catch (err) {
     res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Connect Dedicated CLN Freshman Tutor Bot Token
+app.post('/api/admin/telegram-quiz/bot', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const { botToken } = req.body;
+    const result = await telegramQuizEngine.configureQuizBot(botToken, getPublicOrigin(req));
+    res.json({ message: `Tutor Bot @${result.botUsername} connected successfully!`, result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Disconnect CLN Freshman Tutor Bot
+app.delete('/api/admin/telegram-quiz/bot', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    await telegramQuizEngine.disconnectQuizBot();
+    res.json({ message: 'CLN Freshman Tutor Bot disconnected.' });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
   }
 });
 
