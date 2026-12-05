@@ -177,35 +177,51 @@ class TelegramQuizEngine {
       .run(cleanToken, me.username || null, webhookSecret, pairingCode, ownerId, new Date().toISOString());
 
     let webhookSet = false;
+    let preservedWebhook = null;
     let webhookNote = '';
     const origin = (publicOrigin || '').replace(/\/+$/, '');
-    if (origin.startsWith('https://')) {
+    const ourWebhookUrl = origin.startsWith('https://') ? `${origin}/api/telegram/quiz-webhook` : '';
+
+    // Inspect existing webhook first so we NEVER clobber another running service on this bot!
+    let existingWhUrl = '';
+    try {
+      const whInfo = await this.adsEngine.callTelegram(cleanToken, 'getWebhookInfo', {});
+      existingWhUrl = (whInfo && whInfo.url) || '';
+    } catch (e) {
+      existingWhUrl = '';
+    }
+
+    if (existingWhUrl && existingWhUrl !== ourWebhookUrl) {
+      preservedWebhook = existingWhUrl;
+      webhookNote = `Preserved existing webhook (${existingWhUrl}); daily MCQs will post automatically via outbound Bot API.`;
+    } else if (ourWebhookUrl) {
       await this.adsEngine.callTelegram(cleanToken, 'setWebhook', {
-        url: `${origin}/api/telegram/quiz-webhook`,
+        url: ourWebhookUrl,
         secret_token: webhookSecret,
         allowed_updates: ['message', 'callback_query']
       });
       webhookSet = true;
-      webhookNote = `Webhook connected to ${origin}/api/telegram/quiz-webhook`;
-    }
+      webhookNote = `Webhook connected to ${ourWebhookUrl}`;
 
-    try {
-      await this.adsEngine.callTelegram(cleanToken, 'setMyCommands', {
-        commands: [
-          { command: 'quiz', description: 'Daily 5-MCQ group quiz settings & post now' },
-          { command: 'here', description: 'Bind Daily Quiz to current Group Topic' },
-          { command: 'cancel', description: 'Cancel current prompt' },
-          { command: 'help', description: 'How the daily tutor quiz works' }
-        ]
-      });
-    } catch (e) {
-      // Non-critical
+      try {
+        await this.adsEngine.callTelegram(cleanToken, 'setMyCommands', {
+          commands: [
+            { command: 'quiz', description: 'Daily 5-MCQ group quiz settings & post now' },
+            { command: 'here', description: 'Bind Daily Quiz to current Group Topic' },
+            { command: 'cancel', description: 'Cancel current prompt' },
+            { command: 'help', description: 'How the daily tutor quiz works' }
+          ]
+        });
+      } catch (e) {
+        // Non-critical
+      }
     }
 
     return {
       botUsername: me.username,
       botName: me.first_name,
       webhookSet,
+      preservedWebhook,
       webhookNote,
       ownerLinked: Boolean(ownerId),
       pairingLink: me.username ? `https://t.me/${me.username}?start=${pairingCode}` : null
@@ -217,7 +233,11 @@ class TelegramQuizEngine {
     const cfg = await this.getQuizConfig();
     if (cfg && cfg.quizBotToken) {
       try {
-        await this.adsEngine.callTelegram(cfg.quizBotToken, 'deleteWebhook', {});
+        const whInfo = await this.adsEngine.callTelegram(cfg.quizBotToken, 'getWebhookInfo', {});
+        // Only remove webhook if it points to OUR quiz webhook endpoint
+        if (whInfo && whInfo.url && whInfo.url.endsWith('/api/telegram/quiz-webhook')) {
+          await this.adsEngine.callTelegram(cfg.quizBotToken, 'deleteWebhook', {});
+        }
       } catch (e) {
         // Ignore
       }
