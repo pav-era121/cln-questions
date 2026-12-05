@@ -8,6 +8,7 @@ const multer = require('multer');
 const db = require('./db/client');
 const arenaEngine = require('./arenaEngine');
 const telegramAdsEngine = require('./telegramAdsEngine');
+const telegramQuizEngine = require('./telegramQuizEngine');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'CLN_QUESTIONS_ETHIOPIA_JWT_SECRET_2026';
 const PORT = process.env.PORT || 3000;
@@ -15,6 +16,7 @@ const PORT = process.env.PORT || 3000;
 // Initialize Engines
 arenaEngine.init(db);
 telegramAdsEngine.init(db);
+telegramQuizEngine.init(db, telegramAdsEngine);
 
 const app = express();
 
@@ -1611,18 +1613,20 @@ app.all('/api/cron/telegram-ads', async (req, res) => {
     }
 
     const report = await telegramAdsEngine.runScheduledCheck();
-    res.json({ ok: true, report });
+    const quizReport = await telegramQuizEngine.runScheduledCheck();
+    res.json({ ok: true, report, quizReport });
   } catch (err) {
     console.error('Telegram ads cron error:', err);
     res.status(500).json({ ok: false, error: err.message });
   }
 });
 
-// Admin: Get Telegram Ads Dashboard State
+// Admin: Get Telegram Ads & Daily Quiz Dashboard State
 app.get('/api/admin/telegram-ads/status', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const status = await telegramAdsEngine.getPublicStatus(getPublicOrigin(req));
-    res.json(status);
+    const dailyQuiz = await telegramQuizEngine.getPublicQuizStatus();
+    res.json({ ...status, dailyQuiz });
   } catch (err) {
     res.status(500).json({ error: 'Failed to load Telegram Ads status: ' + err.message });
   }
@@ -1720,7 +1724,38 @@ app.post('/api/admin/telegram-ads/campaigns/:id/post-now', authenticateToken, re
 app.post('/api/admin/telegram-ads/run-cron', authenticateToken, requireAdmin, async (req, res) => {
   try {
     const report = await telegramAdsEngine.runScheduledCheck();
-    res.json({ message: 'Scheduler check completed.', report });
+    const quizReport = await telegramQuizEngine.runScheduledCheck();
+    res.json({ message: 'Scheduler check completed.', report, quizReport });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Admin: Update Daily Quiz Auto-Poster Settings
+app.put('/api/admin/telegram-quiz/config', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const dailyQuiz = await telegramQuizEngine.updateQuizConfig(req.body);
+    res.json({ message: 'Daily Quiz settings saved!', dailyQuiz });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Immediately Extract & Post Daily Quiz Questions to Group
+app.post('/api/admin/telegram-quiz/post-now', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const result = await telegramQuizEngine.postDailyQuizNow({ isScheduled: false });
+    res.json({ message: `Posted ${result.count} questions (${result.focusLabel}) to ${result.targetChat}!`, result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
+// Admin: Reset Asked Question History for Daily Quiz
+app.post('/api/admin/telegram-quiz/reset-history', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const resReset = await telegramQuizEngine.resetQuizHistory((req.body && req.body.courseId) || null);
+    res.json({ message: `Cleared ${resReset.cleared} asked question records.`, ...resReset });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -1754,10 +1789,13 @@ if (!process.env.VERCEL) {
     console.log(`===================================================`);
   });
 
-  // Check scheduled Telegram ads every 60s when running persistently
+  // Check scheduled Telegram ads & daily quiz every 60s when running persistently
   setInterval(() => {
     telegramAdsEngine.runScheduledCheck().catch((err) => {
       console.error('Local Telegram ads scheduler error:', err.message);
+    });
+    telegramQuizEngine.runScheduledCheck().catch((err) => {
+      console.error('Local Telegram quiz scheduler error:', err.message);
     });
   }, 60 * 1000);
 }

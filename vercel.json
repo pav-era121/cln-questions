@@ -9,7 +9,8 @@
           "db/**",
           "public/**",
           "arenaEngine.js",
-          "telegramAdsEngine.js"
+          "telegramAdsEngine.js",
+          "telegramQuizEngine.js"
         ]
       }
     }

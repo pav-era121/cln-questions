@@ -1,4 +1,5 @@
 const crypto = require('crypto');
+const quizEngine = require('./telegramQuizEngine');
 
 const BOT_API_BASE = 'https://api.telegram.org';
 
@@ -11,6 +12,7 @@ class TelegramAdsEngine {
 
   init(db) {
     this.db = db;
+    quizEngine.init(db, this);
   }
 
   async ensureReady() {
@@ -298,6 +300,7 @@ class TelegramAdsEngine {
       await this.callTelegram(cleanToken, 'setMyCommands', {
         commands: [
           { command: 'campaigns', description: 'Manage all customers, times, dates & ads' },
+          { command: 'quiz', description: 'Daily 5-MCQ group quiz settings & post now' },
           { command: 'cleanup', description: 'Erase ended/completed ad deals' },
           { command: 'here', description: 'Get current Group Chat ID & Topic ID' },
           { command: 'bind', description: 'Bind a customer campaign to this topic' },
@@ -1248,12 +1251,18 @@ class TelegramAdsEngine {
           }
         }
 
-        const buttons = campaigns.slice(0, 8).map((c) => ([
+        const buttons = campaigns.slice(0, 7).map((c) => ([
           {
-            text: `📌 Bind "${c.businessName}" here`,
+            text: `📌 Bind Ad "${c.businessName}" here`,
             callback_data: `bind:${c.id}:${threadId || 0}`
           }
         ]));
+        buttons.push([
+          {
+            text: '🧠 Bind Daily 5-MCQ Quiz here',
+            callback_data: `qz:bind:${threadId || 0}`
+          }
+        ]);
 
         await this.callTelegram(botToken, 'sendMessage', {
           chat_id: chatId,
@@ -1263,8 +1272,8 @@ class TelegramAdsEngine {
             `Chat: ${groupTarget}\n` +
             `Numeric ID: ${chatId}\n` +
             `Topic ID: ${threadId || 'General / Main Chat'}\n\n` +
-            (buttons.length > 0 ? 'Tap a campaign below to post into this exact topic:' : 'Create a campaign first, then tap Bind.'),
-          ...(buttons.length > 0 ? { reply_markup: { inline_keyboard: buttons } } : {})
+            `Tap below to post ads or daily 5 MCQs into this exact topic:`,
+          reply_markup: { inline_keyboard: buttons }
         });
       }
       return;
@@ -1322,6 +1331,12 @@ class TelegramAdsEngine {
         return;
       }
 
+      if (cmd === '/quiz') {
+        await this._clearPendingAction();
+        await this._renderDailyQuizCard(botToken, chatId);
+        return;
+      }
+
       if (cmd === '/campaigns' || cmd === '/start' || cmd === '/help') {
         await this._clearPendingAction();
         await this._renderCampaignsList(botToken, chatId);
@@ -1331,7 +1346,7 @@ class TelegramAdsEngine {
       await this._clearPendingAction();
       await this.callTelegram(botToken, 'sendMessage', {
         chat_id: chatId,
-        text: 'Unknown command.\n• /campaigns — Manage customers, times, end dates & ads\n• /cleanup — Erase ended ad deals\n• /cancel — Cancel current prompt\n\nOr simply forward any ad (Text, Photo, PDF, Video) here!'
+        text: 'Unknown command.\n• /campaigns — Manage customers, times, end dates & ads\n• /quiz — Manage Daily 5-MCQ engagement quiz\n• /cleanup — Erase ended ad deals\n• /cancel — Cancel current prompt\n\nOr simply forward any ad (Text, Photo, PDF, Video) here!'
       });
       return;
     }
@@ -1567,7 +1582,10 @@ class TelegramAdsEngine {
       bottomRow.push({ text: `🧹 Erase Ended (${completedCount})`, callback_data: 'cl:0' });
     }
     keyboard.push(bottomRow);
-    keyboard.push([{ text: '🔄 Refresh List', callback_data: 'ls:0' }]);
+    keyboard.push([
+      { text: '🧠 Daily 5-MCQ Quiz Bot', callback_data: 'qz:card' },
+      { text: '🔄 Refresh List', callback_data: 'ls:0' }
+    ]);
 
     await this._sendOrEditMessage(
       botToken,
@@ -1726,6 +1744,21 @@ class TelegramAdsEngine {
 
   async _handlePendingTextInput(botToken, chatId, pendingAction, text) {
     const { kind, campaignId } = pendingAction;
+
+    if (kind === 'quiz_set_time') {
+      const parsed = this._parseTimeInput(text);
+      if (!parsed.ok) {
+        await this.callTelegram(botToken, 'sendMessage', {
+          chat_id: chatId,
+          text: `⚠️ ${parsed.error}\n\nTry again (e.g. 19:00 or 7:30 PM), or send /cancel:`
+        });
+        return;
+      }
+      await quizEngine.updateQuizConfig({ postTimeEat: parsed.hhmm });
+      await this._clearPendingAction();
+      await this._renderDailyQuizCard(botToken, chatId, null, `✅ Daily Quiz time updated to ${parsed.hhmm} EAT!`);
+      return;
+    }
 
     if (kind === 'new_client') {
       const name = text.trim();
@@ -2248,8 +2281,230 @@ class TelegramAdsEngine {
         });
         return;
       }
+
+      if (action === 'qz') {
+        await this._handleQuizCallback(botToken, chatId, msgId, msg, parts, ack);
+        return;
+      }
     } catch (err) {
       await ack(err.message || 'Error occurred', true);
+    }
+  }
+
+  async _renderDailyQuizCard(botToken, chatId, messageId = null, notice = '') {
+    const qz = await quizEngine.getPublicQuizStatus();
+    const statusLabel = qz.status === 'ACTIVE' ? '🟢 ACTIVE' : '⏸️ PAUSED';
+    const topicLabel = qz.topicId ? `Topic #${qz.topicId}${qz.topicName ? ` (${qz.topicName})` : ''}` : (qz.topicName || 'General Chat');
+    const modeLabel = qz.pollMode === 'TEXT' ? '📝 Text MCQ (Spoiler)' : '📊 Interactive Quiz Poll';
+    const remaining = Math.max(0, (qz.bankTotalCount || 0) - (qz.usedQuestionsCount || 0));
+
+    const headerNotice = notice ? `${notice}\n\n` : '';
+    const text =
+      `${headerNotice}` +
+      `🧠 Daily Freshman Quiz Auto-Poster\n` +
+      `━━━━━━━━━━━━━━━━━━━━\n` +
+      `📌 Status: ${statusLabel}\n` +
+      `📢 Target: ${qz.targetChat} (${topicLabel})\n` +
+      `🕒 Daily Time: ${qz.postTimeEat} EAT\n` +
+      `🔢 Questions / Day: ${qz.questionsPerDay} MCQs\n` +
+      `📚 Course Focus: ${qz.courseName}\n` +
+      `📊 Format: ${modeLabel}\n` +
+      `📈 Progress: ${qz.totalPosts} days sent • ${qz.usedQuestionsCount}/${qz.bankTotalCount} Qs used (${remaining} fresh left)\n\n` +
+      `💡 Runs automatically every day to keep students engaged in your group!`;
+
+    const keyboard = [
+      [{ text: `🚀 Post ${qz.questionsPerDay} Questions Now`, callback_data: 'qz:now' }],
+      [
+        { text: `🕒 Time (${qz.postTimeEat})`, callback_data: 'qz:tm' },
+        { text: `🔢 Count (${qz.questionsPerDay}/day)`, callback_data: 'qz:cnt' }
+      ],
+      [
+        { text: `📚 Course (${qz.courseShortName})`, callback_data: 'qz:crs' },
+        { text: qz.status === 'ACTIVE' ? '⏸️ Pause Daily Quiz' : '▶️ Resume Daily Quiz', callback_data: 'qz:tg' }
+      ],
+      [
+        { text: qz.pollMode === 'TEXT' ? '📊 Switch to Quiz Polls' : '📝 Switch to Text Mode', callback_data: 'qz:md' },
+        { text: '🔁 Reset Asked Qs', callback_data: 'qz:rst' }
+      ],
+      [{ text: '📢 Back to Client Ads', callback_data: 'ls:0' }]
+    ];
+
+    await this._sendOrEditMessage(botToken, chatId, messageId, text, keyboard);
+  }
+
+  async _handleQuizCallback(botToken, chatId, msgId, msg, parts, ack) {
+    const sub = parts[1];
+
+    if (sub === 'bind') {
+      const threadId = Number(parts[2]) > 0 ? Number(parts[2]) : null;
+      const groupTarget = msg.chat.username ? `@${msg.chat.username}` : String(msg.chat.id);
+      await quizEngine.updateQuizConfig({ targetChat: groupTarget, topicId: threadId });
+      await ack('Daily Quiz bound to this topic!');
+      await this.callTelegram(botToken, 'sendMessage', {
+        chat_id: chatId,
+        ...(threadId ? { message_thread_id: threadId } : {}),
+        text: `🧠 Daily 5-MCQ Freshman Quiz will now auto-post here (${groupTarget}${threadId ? `, Topic #${threadId}` : ''})!`
+      });
+      return;
+    }
+
+    if (sub === 'card') {
+      await this._clearPendingAction();
+      await ack();
+      await this._renderDailyQuizCard(botToken, chatId, msgId);
+      return;
+    }
+
+    if (sub === 'now') {
+      const qz = await quizEngine.getQuizConfig();
+      await ack(`Sending ${qz.questionsPerDay} MCQs to ${qz.targetChat}...`);
+      const res = await quizEngine.postDailyQuizNow({ isScheduled: false });
+      await this._renderDailyQuizCard(
+        botToken,
+        chatId,
+        msgId,
+        `🚀 Posted ${res.count} MCQs (${res.focusLabel}) to ${res.targetChat}${res.topicId ? ` Topic #${res.topicId}` : ''}!`
+      );
+      return;
+    }
+
+    if (sub === 'tg') {
+      const qz = await quizEngine.getQuizConfig();
+      const nextStatus = qz.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+      await quizEngine.updateQuizConfig({ status: nextStatus });
+      await ack(nextStatus === 'ACTIVE' ? 'Daily Quiz resumed!' : 'Daily Quiz paused');
+      await this._renderDailyQuizCard(
+        botToken,
+        chatId,
+        msgId,
+        nextStatus === 'ACTIVE' ? '▶️ Daily Quiz is now ACTIVE!' : '⏸️ Daily Quiz is PAUSED.'
+      );
+      return;
+    }
+
+    if (sub === 'md') {
+      const qz = await quizEngine.getQuizConfig();
+      const nextMode = qz.pollMode === 'TEXT' ? 'POLL' : 'TEXT';
+      await quizEngine.updateQuizConfig({ pollMode: nextMode });
+      await ack(`Mode: ${nextMode === 'POLL' ? 'Interactive Polls' : 'Text MCQ'}`);
+      await this._renderDailyQuizCard(botToken, chatId, msgId);
+      return;
+    }
+
+    if (sub === 'rst') {
+      const qz = await quizEngine.getQuizConfig();
+      const res = await quizEngine.resetQuizHistory(qz.courseId || null);
+      await ack(`Reset ${res.cleared} used question records`);
+      await this._renderDailyQuizCard(botToken, chatId, msgId, `🔁 Cleared ${res.cleared} asked question record(s) — full question bank is fresh again!`);
+      return;
+    }
+
+    if (sub === 'tm') {
+      const qz = await quizEngine.getQuizConfig();
+      await ack();
+      const presets = [
+        ['08:00', '10:00', '12:00'],
+        ['14:00', '16:00', '18:00'],
+        ['19:00', '20:00', '21:00']
+      ];
+      const keyboard = presets.map((row) =>
+        row.map((t) => ({
+          text: `${qz.postTimeEat === t ? '✅ ' : ''}${t}`,
+          callback_data: `qz:ts:${t.replace(':', '')}`
+        }))
+      );
+      keyboard.push([{ text: '⌨️ Type Custom Time (EAT)', callback_data: 'qz:tt' }]);
+      keyboard.push([{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]);
+      await this._sendOrEditMessage(
+        botToken,
+        chatId,
+        msgId,
+        `🕒 Select Daily Quiz Time (EAT)\n\nCurrent: ${qz.postTimeEat} EAT`,
+        keyboard
+      );
+      return;
+    }
+
+    if (sub === 'ts') {
+      const hhmmRaw = parts[2] || '1900';
+      const hhmm = `${hhmmRaw.slice(0, 2)}:${hhmmRaw.slice(2, 4)}`;
+      await quizEngine.updateQuizConfig({ postTimeEat: hhmm });
+      await ack(`Quiz time set to ${hhmm} EAT`);
+      await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Daily Quiz time set to ${hhmm} EAT!`);
+      return;
+    }
+
+    if (sub === 'tt') {
+      await this._setPendingAction({ kind: 'quiz_set_time' });
+      await ack();
+      await this._sendOrEditMessage(
+        botToken,
+        chatId,
+        msgId,
+        `⌨️ Type Daily Quiz Posting Time (Ethiopian Time)\n\nExamples: 19:00, 7:30 PM, or 10:00 AM\n(Send /cancel to cancel)`,
+        [[{ text: '❌ Cancel', callback_data: 'qz:card' }]]
+      );
+      return;
+    }
+
+    if (sub === 'cnt') {
+      const qz = await quizEngine.getQuizConfig();
+      await ack();
+      const opts = [1, 3, 5, 8, 10];
+      const row = opts.map((n) => ({
+        text: `${qz.questionsPerDay === n ? '✅ ' : ''}${n} Qs`,
+        callback_data: `qz:sn:${n}`
+      }));
+      await this._sendOrEditMessage(
+        botToken,
+        chatId,
+        msgId,
+        `🔢 How many MCQs should be posted every day?\n\nCurrent: ${qz.questionsPerDay} questions/day`,
+        [row, [{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]]
+      );
+      return;
+    }
+
+    if (sub === 'sn') {
+      const n = parseInt(parts[2], 10) || 5;
+      await quizEngine.updateQuizConfig({ questionsPerDay: n });
+      await ack(`Set to ${n} questions/day`);
+      await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Daily count set to ${n} MCQs per day!`);
+      return;
+    }
+
+    if (sub === 'crs') {
+      const qz = await quizEngine.getQuizConfig();
+      const courses = await quizEngine.listAvailableCourses();
+      await ack();
+      const keyboard = [
+        [{ text: `${!qz.courseId ? '✅ ' : ''}🔀 Mixed (All ${courses.length} Freshman Courses)`, callback_data: 'qz:sc:ALL' }]
+      ];
+      for (let i = 0; i < courses.length; i += 2) {
+        const pair = [courses[i], courses[i + 1]].filter(Boolean).map((c) => ({
+          text: `${qz.courseId === c.id ? '✅ ' : ''}${c.shortName} (${c.questionCount})`,
+          callback_data: `qz:sc:${c.id}`
+        }));
+        keyboard.push(pair);
+      }
+      keyboard.push([{ text: '⬅️ Back to Daily Quiz', callback_data: 'qz:card' }]);
+      await this._sendOrEditMessage(
+        botToken,
+        chatId,
+        msgId,
+        `📚 Choose Course Focus for Daily MCQs\n\nPick a specific Freshman course or keep "Mixed" to rotate questions across all subjects:`,
+        keyboard
+      );
+      return;
+    }
+
+    if (sub === 'sc') {
+      const raw = parts[2];
+      const courseId = !raw || raw === 'ALL' ? '' : raw;
+      const updated = await quizEngine.updateQuizConfig({ courseId });
+      await ack(`Course: ${updated.courseShortName}`);
+      await this._renderDailyQuizCard(botToken, chatId, msgId, `✅ Course focus set to: ${updated.courseName}`);
+      return;
     }
   }
 }

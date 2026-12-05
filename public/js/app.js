@@ -1797,6 +1797,9 @@ const app = {
         if (cronBox) cronBox.style.display = 'none';
       }
 
+      // Populate Daily Quiz Auto-Poster UI
+      this.renderTelegramDailyQuizPanel();
+
       // Render Campaigns with Status Filters & Ended Cleanup
       this.renderTelegramCampaignsList();
 
@@ -2118,6 +2121,115 @@ const app = {
       await this.loadAdminTelegramAdsTab();
     } catch (err) {
       alert('Failed to post ad: ' + err.message);
+    }
+  },
+
+  renderTelegramDailyQuizPanel() {
+    const data = this.state.telegramAdsData || {};
+    const qz = data.dailyQuiz;
+    if (!qz) return;
+
+    const badge = document.getElementById('tg-quiz-status-badge');
+    const toggleBtn = document.getElementById('tg-quiz-toggle-btn');
+    const statsEl = document.getElementById('tg-quiz-stats-line');
+    if (badge) {
+      badge.innerText = qz.status || 'ACTIVE';
+      badge.style.background = qz.status === 'ACTIVE' ? '#10b981' : '#f59e0b';
+    }
+    if (toggleBtn) {
+      toggleBtn.innerText = qz.status === 'ACTIVE' ? '⏸️ Pause' : '▶️ Resume';
+    }
+    if (statsEl) {
+      const remaining = Math.max(0, (qz.bankTotalCount || 0) - (qz.usedQuestionsCount || 0));
+      statsEl.innerHTML =
+        '📅 <strong>' + (qz.totalPosts || 0) + ' daily drop(s) sent</strong> &bull; ' +
+        '🧠 <strong>' + (qz.usedQuestionsCount || 0) + ' / ' + (qz.bankTotalCount || 0) + '</strong> questions used (' + remaining + ' fresh remaining)' +
+        (qz.lastPostedAt ? ' &bull; Last posted: ' + new Date(qz.lastPostedAt).toLocaleString() : '');
+    }
+
+    const targetEl = document.getElementById('tg-quiz-target');
+    const topicEl = document.getElementById('tg-quiz-topic-id');
+    const timeEl = document.getElementById('tg-quiz-time');
+    const countEl = document.getElementById('tg-quiz-count');
+    const courseEl = document.getElementById('tg-quiz-course');
+    const modeEl = document.getElementById('tg-quiz-mode');
+    const diffEl = document.getElementById('tg-quiz-diff');
+
+    if (targetEl) targetEl.value = qz.targetChat || '@CLNfreshman444';
+    if (topicEl) topicEl.value = qz.topicId || '';
+    if (timeEl) timeEl.value = qz.postTimeEat || '19:00';
+    if (countEl) countEl.value = qz.questionsPerDay || 5;
+    if (modeEl) modeEl.value = qz.pollMode || 'POLL';
+    if (diffEl) diffEl.value = qz.difficulty || 'ALL';
+
+    if (courseEl) {
+      const courses = qz.courses || [];
+      courseEl.innerHTML = '<option value="">🔀 Mixed (All ' + courses.length + ' Freshman Courses)</option>' +
+        courses.map((c) => '<option value="' + this.escapeHtml(c.id) + '">' + this.escapeHtml(c.name) + ' (' + c.questionCount + ' Qs)</option>').join('');
+      courseEl.value = qz.courseId || '';
+    }
+  },
+
+  async handleSaveDailyQuizConfig(e) {
+    e.preventDefault();
+    const targetChat = document.getElementById('tg-quiz-target').value.trim();
+    const topicIdRaw = document.getElementById('tg-quiz-topic-id').value.trim();
+    const postTimeEat = document.getElementById('tg-quiz-time').value || '19:00';
+    const questionsPerDay = parseInt(document.getElementById('tg-quiz-count').value, 10) || 5;
+    const courseId = document.getElementById('tg-quiz-course').value;
+    const pollMode = document.getElementById('tg-quiz-mode').value;
+    const difficulty = document.getElementById('tg-quiz-diff').value;
+
+    try {
+      await API.updateTelegramQuizConfig({
+        targetChat,
+        topicId: topicIdRaw ? parseInt(topicIdRaw, 10) : null,
+        postTimeEat,
+        questionsPerDay,
+        courseId,
+        pollMode,
+        difficulty
+      });
+      this.showToast('✅ Daily Quiz settings saved!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Error saving Daily Quiz settings: ' + err.message);
+    }
+  },
+
+  async handleToggleDailyQuizStatus() {
+    const qz = this.state.telegramAdsData && this.state.telegramAdsData.dailyQuiz;
+    const nextStatus = qz && qz.status === 'ACTIVE' ? 'PAUSED' : 'ACTIVE';
+    try {
+      await API.updateTelegramQuizConfig({ status: nextStatus });
+      this.showToast('Daily Quiz ' + (nextStatus === 'ACTIVE' ? 'resumed!' : 'paused.'), 'info');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
+    }
+  },
+
+  async handlePostDailyQuizNow() {
+    const countVal = document.getElementById('tg-quiz-count') ? document.getElementById('tg-quiz-count').value : 5;
+    if (!confirm('Extract ' + countVal + ' fresh MCQs and post them into your Telegram group right now?')) return;
+    try {
+      const res = await API.postTelegramDailyQuizNow();
+      this.showToast(res.message || 'Daily questions posted!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to post quiz questions: ' + err.message);
+    }
+  },
+
+  async handleResetDailyQuizHistory() {
+    const courseId = document.getElementById('tg-quiz-course') ? document.getElementById('tg-quiz-course').value : null;
+    if (!confirm('Reset asked question history so previously posted MCQs can appear again?')) return;
+    try {
+      const res = await API.resetTelegramQuizHistory(courseId || null);
+      this.showToast(res.message || 'History cleared!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert(err.message);
     }
   },
 

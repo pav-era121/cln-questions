@@ -380,5 +380,26 @@ const API = {
     return await this.request('/admin/telegram-ads/run-cron', {
       method: 'POST'
     });
+  },
+
+  // DAILY GROUP QUIZ AUTO-POSTER
+  async updateTelegramQuizConfig(payload) {
+    return await this.request('/admin/telegram-quiz/config', {
+      method: 'PUT',
+      body: JSON.stringify(payload)
+    });
+  },
+
+  async postTelegramDailyQuizNow() {
+    return await this.request('/admin/telegram-quiz/post-now', {
+      method: 'POST'
+    });
+  },
+
+  async resetTelegramQuizHistory(courseId = null) {
+    return await this.request('/admin/telegram-quiz/reset-history', {
+      method: 'POST',
+      body: JSON.stringify({ courseId })
+    });
   }
 };
