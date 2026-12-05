@@ -671,7 +671,7 @@ class TelegramAdsEngine {
   async sendAdPayload(botToken, targetChat, topicId, payload) {
     if (!payload) throw new Error('Campaign has no ad message saved yet.');
 
-    const threadProps = topicId ? { message_thread_id: Number(topicId) } : {};
+    const threadProps = topicId && Number(topicId) > 1 ? { message_thread_id: Number(topicId) } : {};
 
     if (payload.kind === 'text') {
       const body = {
@@ -988,8 +988,11 @@ class TelegramAdsEngine {
       }
     }
 
-    // 2. Verify sender is the authorized owner
-    if (!cfg.owner_telegram_id || fromId !== String(cfg.owner_telegram_id)) {
+    const isOwnerUser = cfg.owner_telegram_id && fromId === String(cfg.owner_telegram_id);
+    const isAnonymousGroupAdmin = !isPrivate && msg.sender_chat && String(msg.sender_chat.id) === chatId;
+
+    // 2. Verify sender is the authorized owner (or anonymous admin inside the group)
+    if (!isOwnerUser && !isAnonymousGroupAdmin) {
       if (isPrivate) {
         await this.callTelegram(botToken, 'sendMessage', {
           chat_id: chatId,
@@ -1002,7 +1005,9 @@ class TelegramAdsEngine {
     // 3. Commands inside a Telegram Group / Supergroup Topic
     if (!isPrivate) {
       if (text.startsWith('/here') || text.startsWith('/bind')) {
-        const threadId = msg.message_thread_id ? Number(msg.message_thread_id) : null;
+        const rawThreadId = msg.message_thread_id ? Number(msg.message_thread_id) : null;
+        const threadId = rawThreadId && rawThreadId > 1 ? rawThreadId : null;
+        const replyThreadProps = threadId ? { message_thread_id: threadId } : {};
         const groupTarget = msg.chat.username ? `@${msg.chat.username}` : chatId;
         const campaigns = await this.listCampaigns();
 
@@ -1017,8 +1022,8 @@ class TelegramAdsEngine {
               .run(groupTarget, threadId, targetCamp.id);
             await this.callTelegram(botToken, 'sendMessage', {
               chat_id: chatId,
-              ...(threadId ? { message_thread_id: threadId } : {}),
-              text: `✅ Bound "${targetCamp.businessName}" to this topic! (${groupTarget}${threadId ? `, Topic #${threadId}` : ''})`
+              ...replyThreadProps,
+              text: `✅ Bound "${targetCamp.businessName}" to this topic! (${groupTarget}${threadId ? `, Topic #${threadId}` : ' (General)'})`
             });
             return;
           }
@@ -1033,7 +1038,7 @@ class TelegramAdsEngine {
 
         await this.callTelegram(botToken, 'sendMessage', {
           chat_id: chatId,
-          ...(threadId ? { message_thread_id: threadId } : {}),
+          ...replyThreadProps,
           text:
             `📍 Group Detected!\n` +
             `Chat: ${groupTarget}\n` +
