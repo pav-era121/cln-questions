@@ -1784,6 +1784,16 @@ app.post('/api/admin/telegram-quiz/post-now', authenticateToken, requireAdmin, a
   }
 });
 
+// Admin: Post Sunday Weekly Chapter Vote Polls for Next Week
+app.post('/api/admin/telegram-quiz/post-sunday-polls', authenticateToken, requireAdmin, async (req, res) => {
+  try {
+    const result = await telegramQuizEngine.postSundayChapterPolls({ isScheduled: false });
+    res.json({ message: `Sent ${result.pollsCount} chapter voting polls for week ${result.weekKey}!`, result });
+  } catch (err) {
+    res.status(400).json({ error: err.message });
+  }
+});
+
 // Admin: Reset Asked Question History for Daily Quiz
 app.post('/api/admin/telegram-quiz/reset-history', authenticateToken, requireAdmin, async (req, res) => {
   try {

@@ -1,9 +1,9 @@
-name: Telegram Ad Scheduler (24/7 Cloud Cron)
+name: Telegram Ad & Tutor Quiz Scheduler (24/7 Cloud Cron)
 
 on:
   schedule:
-    # Runs every 15 minutes 24/7 in the cloud
-    - cron: '*/15 * * * *'
+    # Runs every 5 minutes 24/7 in the cloud for sharp 19:30 EAT quiz & ad timing
+    - cron: '*/5 * * * *'
   workflow_dispatch:
 
 jobs:

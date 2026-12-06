@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CLN Questions — Practice. Improve. Get Ahead.</title>
-  <link rel="stylesheet" href="/css/style.css?v=2.1">
+  <link rel="stylesheet" href="/css/style.css?v=2.2">
   <link rel="icon" href="/icons/icon-192.png" type="image/png">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
 
@@ -1266,23 +1266,24 @@
               <div>
                 <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:4px;">
                   <span style="font-size:1.5rem;">🧠</span>
-                  <h4 style="margin:0; font-size:1.08rem; font-weight:800; color:#fff;">CLN Freshman Tutor Bot — Daily 5-MCQ Auto-Poster</h4>
+                  <h4 style="margin:0; font-size:1.08rem; font-weight:800; color:#fff;">CLN Freshman Tutor Bot — Autonomous Weekly Quiz Engine</h4>
                   <span id="tg-quiz-status-badge" style="font-size:0.72rem; font-weight:800; padding:3px 10px; border-radius:12px; background:#10b981; color:#fff;">ACTIVE</span>
                   <span id="tg-quiz-bot-badge" style="font-size:0.72rem; font-weight:800; padding:3px 10px; border-radius:12px; background:#f59e0b; color:#fff;">BOT NOT CONNECTED</span>
                 </div>
                 <p id="tg-quiz-stats-line" style="margin:0; font-size:0.82rem; color:#d1fae5; line-height:1.45;">
-                  Automatically extracts fresh MCQs from the CLN Freshman bank and posts interactive quiz polls daily to boost group engagement!
+                  Posts 2 courses/day (5 + 5 = 10 MCQs) at 19:30 EAT so every Freshman course is covered weekly, plus automatic Sunday chapter voting!
                 </p>
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap;">
-                <button type="button" class="btn btn-sm" style="background:#ffd166; color:#0f172a; font-weight:800; border:none;" onclick="app.handlePostDailyQuizNow()">🚀 Post Questions Now</button>
+                <button type="button" class="btn btn-sm" style="background:#ffd166; color:#0f172a; font-weight:800; border:none;" onclick="app.handlePostDailyQuizNow()">🚀 Post Today's 10 Qs Now</button>
+                <button type="button" class="btn btn-sm" style="background:#38bdf8; color:#0f172a; font-weight:800; border:none;" onclick="app.handlePostSundayChapterPollsNow()">🗳️ Send Sunday Chapter Vote</button>
                 <button type="button" id="tg-quiz-toggle-btn" class="btn btn-sm" style="background:rgba(255,255,255,0.18); color:#fff; border:1px solid rgba(255,255,255,0.3); font-weight:700;" onclick="app.handleToggleDailyQuizStatus()">⏸️ Pause</button>
               </div>
             </div>
 
             <div style="background:rgba(0,0,0,0.2); border:1px solid rgba(255,255,255,0.18); border-radius:10px; padding:12px; margin-bottom:12px;">
               <div style="font-size:0.78rem; color:#d1fae5; margin-bottom:8px;">
-                🤖 <strong>Dedicated Tutor Bot:</strong> Connect your <strong>CLN Freshman Tutor</strong> bot token from <code>@BotFather</code> (kept completely separate from your Ad Manager bot) and make sure it is an <strong>Admin</strong> in <code>@CLNfreshman444</code>.
+                🤖 <strong>Dedicated Tutor Bot:</strong> Connect your <strong>CLN Freshman Tutor</strong> bot token from <code>@BotFather</code> (completely separate from your Ad Manager bot, and preserves any existing webhook).
               </div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
                 <input type="text" id="tg-quiz-bot-token-input" class="form-input" placeholder="Paste CLN Freshman Tutor Bot Token from @BotFather..." style="flex:1; min-width:230px; background:#fff; color:#0f172a; padding:8px 10px; font-size:0.85rem;">
@@ -1292,32 +1293,37 @@
               </div>
             </div>
 
-            <form id="form-tg-daily-quiz" onsubmit="app.handleSaveDailyQuizConfig(event)" style="background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:14px;">
+            <form id="form-tg-daily-quiz" onsubmit="app.handleSaveDailyQuizConfig(event)" style="background:rgba(255,255,255,0.1); border:1px solid rgba(255,255,255,0.2); border-radius:10px; padding:14px; margin-bottom:12px;">
               <div class="grid-3" style="gap:10px; margin-bottom:10px;">
                 <div>
                   <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Target Group / Topic Link</label>
                   <input type="text" id="tg-quiz-target" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;" value="@CLNfreshman444" required>
                 </div>
                 <div>
-                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Topic ID (Optional — use /here in group)</label>
+                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Topic ID (Optional)</label>
                   <input type="number" id="tg-quiz-topic-id" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;" placeholder="General (leave blank)">
                 </div>
                 <div>
                   <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Daily Post Time (EAT)</label>
-                  <input type="time" id="tg-quiz-time" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;" value="19:00" required>
+                  <input type="time" id="tg-quiz-time" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;" value="19:30" required>
                 </div>
               </div>
 
-              <div class="grid-3" style="gap:10px; margin-bottom:12px;">
+              <div class="grid-3" style="gap:10px; margin-bottom:10px;">
                 <div>
-                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Questions Per Day</label>
-                  <input type="number" id="tg-quiz-count" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;" value="5" min="1" max="15" required>
+                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Subjects/Day &amp; Qs/Subject</label>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input type="number" id="tg-quiz-courses-per-day" class="form-input" style="padding:7px 8px; font-size:0.86rem; background:#fff; color:#0f172a; flex:1;" value="2" min="1" max="5" title="Subjects per day" required>
+                    <span style="font-weight:800; color:#d1fae5;">×</span>
+                    <input type="number" id="tg-quiz-q-per-course" class="form-input" style="padding:7px 8px; font-size:0.86rem; background:#fff; color:#0f172a; flex:1;" value="5" min="1" max="10" title="Questions per subject" required>
+                  </div>
                 </div>
                 <div>
-                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Course Source</label>
-                  <select id="tg-quiz-course" class="form-input" style="padding:7px 10px; font-size:0.86rem; background:#fff; color:#0f172a;">
-                    <option value="">🔀 Mixed (All Freshman Courses)</option>
-                  </select>
+                  <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Weekly Curriculum Automation</label>
+                  <div style="display:flex; flex-direction:column; gap:4px; background:rgba(255,255,255,0.92); color:#0f172a; padding:6px 10px; border-radius:8px; font-size:0.78rem; font-weight:700;">
+                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="tg-quiz-weekly-rot" checked> 🔄 Auto-cover all courses weekly</label>
+                    <label style="display:flex; align-items:center; gap:6px; cursor:pointer;"><input type="checkbox" id="tg-quiz-sunday-poll" checked> 🗳️ Ask Sunday chapter vote polls</label>
+                  </div>
                 </div>
                 <div>
                   <label style="font-size:0.76rem; font-weight:700; color:#a7f3d0; display:block; margin-bottom:4px;">Format &amp; Difficulty</label>
@@ -1337,8 +1343,11 @@
               </div>
 
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-                <div style="font-size:0.76rem; color:#d1fae5;">
-                  💡 Manage right from Telegram anytime using <code>/quiz</code> or bind a topic with <code>/here</code>!
+                <div style="font-size:0.76rem; color:#d1fae5; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                  <span>Manual override (if weekly rotation unchecked):</span>
+                  <select id="tg-quiz-course" class="form-input" style="padding:4px 8px; font-size:0.78rem; background:#fff; color:#0f172a; width:auto;">
+                    <option value="">🔀 Mixed (All Freshman Courses)</option>
+                  </select>
                 </div>
                 <div style="display:flex; gap:8px;">
                   <button type="button" class="btn btn-sm" style="background:rgba(255,255,255,0.15); color:#fff; border:1px solid rgba(255,255,255,0.25);" onclick="app.handleResetDailyQuizHistory()">🔁 Reset Asked History</button>
@@ -1346,6 +1355,11 @@
                 </div>
               </div>
             </form>
+
+            <div id="tg-quiz-weekly-plan-box" style="background:rgba(0,0,0,0.22); border:1px solid rgba(255,255,255,0.18); border-radius:10px; padding:12px;">
+              <div style="font-size:0.8rem; font-weight:800; color:#a7f3d0; margin-bottom:6px;">📅 This Week's Automatic Course Plan (Mon–Sun • 2 Subjects/Day)</div>
+              <div id="tg-quiz-weekly-plan-list" style="font-size:0.78rem; color:#ecfdf5; display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:6px;">Loading schedule...</div>
+            </div>
           </div>
 
           <!-- STEP 2: CREATE / EDIT BUSINESS AD CAMPAIGN -->
@@ -1579,10 +1593,10 @@
   </div>
 
   <!-- APPLICATION SCRIPTS -->
-  <script src="/js/pwa.js?v=2.1"></script>
-  <script src="/js/api.js?v=2.1"></script>
-  <script src="/js/quiz.js?v=2.1"></script>
-  <script src="/js/arena.js?v=2.1"></script>
-  <script src="/js/app.js?v=2.1"></script>
+  <script src="/js/pwa.js?v=2.2"></script>
+  <script src="/js/api.js?v=2.2"></script>
+  <script src="/js/quiz.js?v=2.2"></script>
+  <script src="/js/arena.js?v=2.2"></script>
+  <script src="/js/app.js?v=2.2"></script>
 </body>
 </html>

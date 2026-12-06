@@ -2170,22 +2170,29 @@ const app = {
       const remaining = Math.max(0, (qz.bankTotalCount || 0) - (qz.usedQuestionsCount || 0));
       statsEl.innerHTML =
         '📅 <strong>' + (qz.totalPosts || 0) + ' daily drop(s) sent</strong> &bull; ' +
-        '🧠 <strong>' + (qz.usedQuestionsCount || 0) + ' / ' + (qz.bankTotalCount || 0) + '</strong> questions used (' + remaining + ' fresh remaining)' +
-        (qz.lastPostedAt ? ' &bull; Last posted: ' + new Date(qz.lastPostedAt).toLocaleString() : '');
+        '🧠 <strong>' + (qz.usedQuestionsCount || 0) + ' / ' + (qz.bankTotalCount || 0) + '</strong> Qs used (' + remaining + ' fresh left) &bull; ' +
+        '⏰ Auto-sends <strong>' + (qz.coursesPerDay || 2) + ' subjects × ' + (qz.questionsPerCourse || 5) + ' Qs</strong> daily @ <strong>' + (qz.postTimeEat || '19:30') + ' EAT</strong>' +
+        (qz.lastSundayPollDateEat ? ' &bull; 🗳️ Last Sunday vote: ' + qz.lastSundayPollDateEat : '');
     }
 
     const targetEl = document.getElementById('tg-quiz-target');
     const topicEl = document.getElementById('tg-quiz-topic-id');
     const timeEl = document.getElementById('tg-quiz-time');
-    const countEl = document.getElementById('tg-quiz-count');
+    const cpdEl = document.getElementById('tg-quiz-courses-per-day');
+    const qpcEl = document.getElementById('tg-quiz-q-per-course');
+    const weeklyEl = document.getElementById('tg-quiz-weekly-rot');
+    const sundayEl = document.getElementById('tg-quiz-sunday-poll');
     const courseEl = document.getElementById('tg-quiz-course');
     const modeEl = document.getElementById('tg-quiz-mode');
     const diffEl = document.getElementById('tg-quiz-diff');
 
     if (targetEl) targetEl.value = qz.targetChat || '@CLNfreshman444';
     if (topicEl) topicEl.value = qz.topicId || '';
-    if (timeEl) timeEl.value = qz.postTimeEat || '19:00';
-    if (countEl) countEl.value = qz.questionsPerDay || 5;
+    if (timeEl) timeEl.value = qz.postTimeEat || '19:30';
+    if (cpdEl) cpdEl.value = qz.coursesPerDay || 2;
+    if (qpcEl) qpcEl.value = qz.questionsPerCourse || 5;
+    if (weeklyEl) weeklyEl.checked = qz.weeklyRotation !== false;
+    if (sundayEl) sundayEl.checked = qz.sundayChapterPoll !== false;
     if (modeEl) modeEl.value = qz.pollMode || 'POLL';
     if (diffEl) diffEl.value = qz.difficulty || 'ALL';
 
@@ -2194,6 +2201,34 @@ const app = {
       courseEl.innerHTML = '<option value="">🔀 Mixed (All ' + courses.length + ' Freshman Courses)</option>' +
         courses.map((c) => '<option value="' + this.escapeHtml(c.id) + '">' + this.escapeHtml(c.name) + ' (' + c.questionCount + ' Qs)</option>').join('');
       courseEl.value = qz.courseId || '';
+    }
+
+    const planListEl = document.getElementById('tg-quiz-weekly-plan-list');
+    if (planListEl) {
+      const plan = qz.currentWeekPlan || [];
+      if (plan.length === 0) {
+        planListEl.innerHTML = '<div>Schedule generates automatically on next run or click Save.</div>';
+      } else {
+        const dayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+        const byDay = {};
+        plan.forEach((s) => {
+          if (!byDay[s.day_index]) byDay[s.day_index] = [];
+          byDay[s.day_index].push(s);
+        });
+        planListEl.innerHTML = Object.keys(byDay).sort((a, b) => Number(a) - Number(b)).map((dIdx) => {
+          const slots = byDay[dIdx];
+          const dateStr = slots[0] ? slots[0].target_date_eat : '';
+          const itemsHtml = slots.map((s) => {
+            const doneMark = s.status === 'POSTED' ? '✅ ' : '⏳ ';
+            const chTag = s.chosen_chapter_name ? ' <span style="color:#fde68a;">(' + this.escapeHtml(s.chosen_chapter_name.slice(0, 26)) + (s.winner_votes > 0 ? ' • ' + s.winner_votes + 'v' : '') + ')</span>' : '';
+            return '<div>' + doneMark + '<strong>' + this.escapeHtml(s.course_name) + '</strong>' + chTag + '</div>';
+          }).join('');
+          return '<div style="background:rgba(255,255,255,0.08); border-radius:8px; padding:6px 9px;">' +
+            '<div style="font-weight:800; color:#a7f3d0; font-size:0.74rem; margin-bottom:2px;">' + dayLabels[dIdx] + ' (' + dateStr + ')</div>' +
+            itemsHtml +
+          '</div>';
+        }).join('');
+      }
     }
   },
 
@@ -2229,8 +2264,11 @@ const app = {
     e.preventDefault();
     const targetChat = document.getElementById('tg-quiz-target').value.trim();
     const topicIdRaw = document.getElementById('tg-quiz-topic-id').value.trim();
-    const postTimeEat = document.getElementById('tg-quiz-time').value || '19:00';
-    const questionsPerDay = parseInt(document.getElementById('tg-quiz-count').value, 10) || 5;
+    const postTimeEat = document.getElementById('tg-quiz-time').value || '19:30';
+    const coursesPerDay = parseInt(document.getElementById('tg-quiz-courses-per-day').value, 10) || 2;
+    const questionsPerCourse = parseInt(document.getElementById('tg-quiz-q-per-course').value, 10) || 5;
+    const weeklyRotation = document.getElementById('tg-quiz-weekly-rot').checked;
+    const sundayChapterPoll = document.getElementById('tg-quiz-sunday-poll').checked;
     const courseId = document.getElementById('tg-quiz-course').value;
     const pollMode = document.getElementById('tg-quiz-mode').value;
     const difficulty = document.getElementById('tg-quiz-diff').value;
@@ -2240,7 +2278,11 @@ const app = {
         targetChat,
         topicId: topicIdRaw ? parseInt(topicIdRaw, 10) : null,
         postTimeEat,
-        questionsPerDay,
+        coursesPerDay,
+        questionsPerCourse,
+        questionsPerDay: coursesPerDay * questionsPerCourse,
+        weeklyRotation,
+        sundayChapterPoll,
         courseId,
         pollMode,
         difficulty
@@ -2249,6 +2291,17 @@ const app = {
       await this.loadAdminTelegramAdsTab();
     } catch (err) {
       alert('Error saving Daily Quiz settings: ' + err.message);
+    }
+  },
+
+  async handlePostSundayChapterPollsNow() {
+    if (!confirm('Send Sunday Chapter Voting Polls for next week across all Freshman courses to the group right now?')) return;
+    try {
+      const res = await API.postTelegramSundayChapterPolls();
+      this.showToast(res.message || 'Sunday Chapter Polls sent!', 'success');
+      await this.loadAdminTelegramAdsTab();
+    } catch (err) {
+      alert('Failed to send Sunday Chapter Polls: ' + err.message);
     }
   },
 
@@ -2265,7 +2318,9 @@ const app = {
   },
 
   async handlePostDailyQuizNow() {
-    const countVal = document.getElementById('tg-quiz-count') ? document.getElementById('tg-quiz-count').value : 5;
+    const cpd = parseInt(document.getElementById('tg-quiz-courses-per-day')?.value || '2', 10);
+    const qpc = parseInt(document.getElementById('tg-quiz-q-per-course')?.value || '5', 10);
+    const countVal = cpd * qpc;
     if (!confirm('Extract ' + countVal + ' fresh MCQs and post them into your Telegram group right now?')) return;
     try {
       const res = await API.postTelegramDailyQuizNow();

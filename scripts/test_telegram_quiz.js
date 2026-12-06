@@ -4,7 +4,7 @@ const quizEngine = require('../telegramQuizEngine');
 const assert = require('assert');
 
 async function main() {
-  console.log('🧪 Running Daily 5-MCQ Quiz Engine End-to-End Test...');
+  console.log('🧪 Running Autonomous Weekly 2-Subject + Sunday Chapter Voting Quiz Test...');
   adsEngine.init(db);
   quizEngine.init(db, adsEngine);
   await adsEngine.ensureReady();
@@ -18,6 +18,7 @@ async function main() {
   const prevHistRows = await db.prepare('SELECT id FROM telegram_daily_quiz_history').all();
   const prevHistIds = new Set(prevHistRows.map((r) => r.id));
   const sentCalls = [];
+  const pollVotesMock = new Map();
 
   adsEngine.getConfig = async () => {
     const live = await origGetConfig();
@@ -30,131 +31,162 @@ async function main() {
   };
   adsEngine.callTelegram = async (token, method, body) => {
     sentCalls.push({ token, method, body });
+    if (method === 'stopPoll') {
+      const mock = pollVotesMock.get(String(body.message_id));
+      if (mock) return mock;
+      return { options: [{ voter_count: 0 }, { voter_count: 0 }] };
+    }
     return { message_id: 900 + sentCalls.length };
   };
 
   try {
-    // 0. Ensure Quiz NEVER uses Ad Manager Bot when Tutor Bot token is empty!
+    // 0. Ensure Quiz NEVER uses Ad Manager Bot when Tutor Bot token is empty
     await db.prepare("UPDATE telegram_daily_quiz_config SET quiz_bot_token = NULL WHERE id = 'default'").run();
     const unconfRep = await quizEngine.runScheduledCheck();
     assert.strictEqual(unconfRep.skipped, true);
     assert.strictEqual(sentCalls.length, 0, 'Must NEVER post quiz using Ad Manager bot token!');
 
-    // Configure dedicated Tutor Bot test token & pairing owner
+    // Configure dedicated Tutor Bot test token & settings
     await db
       .prepare(`
         UPDATE telegram_daily_quiz_config
         SET quiz_bot_token = 'TEST_TUTOR_TOKEN',
-            quiz_bot_username = 'cln_freshmantutor_bot',
+            quiz_bot_username = 'CLNFreshmanCoursesBot',
             quiz_webhook_secret = 'tutor_sec',
-            quiz_owner_telegram_id = '999999'
+            quiz_owner_telegram_id = '999999',
+            last_posted_date_eat = NULL,
+            last_sunday_poll_date_eat = NULL
         WHERE id = 'default'
       `)
       .run();
 
     // 1. Check listAvailableCourses excludes private courses (`c_manufacturing_ii`)
     const courses = await quizEngine.listAvailableCourses();
-    assert.ok(courses.length >= 10, 'Expected public freshman courses');
+    assert.strictEqual(courses.length, 14, `Expected 14 public freshman courses, got ${courses.length}`);
     assert.strictEqual(courses.some((c) => c.id === 'c_manufacturing_ii'), false, 'Private course must NEVER appear!');
 
-    // 2. Test picking 5 mixed MCQs
+    // 2. Configure Weekly 2-subjects/day (5 + 5 = 10 MCQs) at 19:30 EAT + Sunday Chapter Voting
     await quizEngine.updateQuizConfig({
       status: 'ACTIVE',
       targetChat: '@CLNfreshman444',
       topicId: 55,
-      postTimeEat: '19:00',
-      questionsPerDay: 5,
+      postTimeEat: '19:30',
+      coursesPerDay: 2,
+      questionsPerCourse: 5,
+      questionsPerDay: 10,
+      weeklyRotation: true,
+      sundayChapterPoll: true,
       courseId: '',
       pollMode: 'POLL',
       difficulty: 'ALL'
     });
 
-    const picked = await quizEngine.pickDailyQuestions(await quizEngine.getQuizConfig());
-    assert.strictEqual(picked.length, 5, 'Should extract 5 MCQs');
-    for (const q of picked) {
-      assert.notStrictEqual(q.course_id, 'c_manufacturing_ii', 'Private question leaked!');
-      assert.ok(quizEngine.isPollCompatible(q), 'Poll-first should extract poll-compatible Qs when available');
-    }
-    const uniqueCourses = new Set(picked.map((q) => q.course_id));
-    assert.ok(uniqueCourses.size >= 4, `Expected diverse course spread, got ${uniqueCourses.size}`);
-    console.log('✅ Picked 5 diverse Freshman MCQs across', uniqueCourses.size, 'courses!');
+    // Clear synthetic test week 2030-01-07 if leftover
+    await db.prepare("DELETE FROM telegram_weekly_schedule WHERE week_key IN ('2030-01-07', '2030-01-14')").run();
 
-    // 3. Test Scheduler Timing & Anti-Double-Post Lock
-    await db.prepare("UPDATE telegram_daily_quiz_config SET last_posted_date_eat = NULL WHERE id = 'default'").run();
-
-    // 18:30 EAT (before 19:00) -> should skip
-    adsEngine.getEatNowParts = () => origEatParts(Date.parse('2026-12-06T15:30:00.000Z'));
+    // 3. Simulate Sunday 2030-01-06 @ 19:20 EAT (before 19:30 -> skip!)
+    adsEngine.getEatNowParts = () => origEatParts(Date.parse('2030-01-06T16:20:00.000Z')); // Sun 19:20 EAT
     let rep = await quizEngine.runScheduledCheck();
     assert.strictEqual(rep.skipped, true);
     assert.strictEqual(sentCalls.length, 0);
 
-    // 19:05 EAT -> should post 1 intro + 5 interactive quiz polls + 1 owner notification via TEST_TUTOR_TOKEN!
-    adsEngine.getEatNowParts = () => origEatParts(Date.parse('2026-12-06T16:05:00.000Z'));
-    rep = await quizEngine.runScheduledCheck();
-    assert.strictEqual(rep.posted, true);
-    assert.strictEqual(rep.count, 5);
-    assert.ok(sentCalls.every((c) => c.token === 'TEST_TUTOR_TOKEN'), 'Every quiz message MUST go through Tutor Bot token!');
+    // 4. Simulate Sunday 2030-01-06 @ 19:32 EAT -> posts Sunday's 2 subjects × 5 Qs = 10 MCQs via TEST_TUTOR_TOKEN!
+    //    Use week 2030-01-07 directly for deterministic Sunday Poll -> Mon..Sun full week test
+    sentCalls.length = 0;
+    const pollRes = await quizEngine.postSundayChapterPolls({ weekKeyOverride: '2030-01-07', isScheduled: false });
+    assert.strictEqual(pollRes.pollsCount, 14, 'Sunday should send 14 chapter voting polls (all 14 courses)');
 
-    const polls = sentCalls.filter((c) => c.method === 'sendPoll');
-    assert.strictEqual(polls.length, 5, 'Expected 5 Telegram interactive quiz polls');
-    for (const p of polls) {
-      assert.strictEqual(p.body.chat_id, '@CLNfreshman444');
+    const regPolls = sentCalls.filter((c) => c.method === 'sendPoll' && c.body.type === 'regular');
+    assert.strictEqual(regPolls.length, 14);
+    for (const p of regPolls) {
+      assert.strictEqual(p.token, 'TEST_TUTOR_TOKEN');
       assert.strictEqual(p.body.message_thread_id, 55);
-      assert.strictEqual(p.body.type, 'quiz');
-      assert.strictEqual(p.body.options.length, 4);
-      assert.ok(p.body.correct_option_id >= 0 && p.body.correct_option_id <= 3);
-      assert.ok(p.body.question.length <= 300);
+      assert.ok(p.body.options.length >= 2 && p.body.options.length <= 10, 'Poll options must fit 2..10 limit');
+    }
+    console.log('✅ Sunday posted all 14 Course Chapter Voting Polls cleanly (2..10 options each)!');
+
+    // Mock student votes on every Monday..Sunday poll for week 2030-01-07
+    // Specifically give option index 1 (Chapter 2) the winning votes (e.g. 15 votes) on Monday's 2 courses!
+    const weekPlan = await quizEngine.getWeeklySchedule('2030-01-07');
+    assert.strictEqual(weekPlan.length, 14, 'All 14 courses scheduled across 7 days (2/day)');
+    const mondaySlots = weekPlan.filter((s) => s.day_index === 0);
+    assert.strictEqual(mondaySlots.length, 2);
+
+    for (const mSlot of mondaySlots) {
+      const optsMeta = JSON.parse(mSlot.poll_options_json);
+      assert.ok(optsMeta.length >= 2);
+      // Give option 1 (Chapter 2) highest voter_count = 15!
+      pollVotesMock.set(String(mSlot.poll_message_id), {
+        options: optsMeta.map((_, idx) => ({ voter_count: idx === 1 ? 15 : 2 }))
+      });
     }
 
-    // 19:20 EAT (next 15-min cron tick on same day) -> MUST skip & NEVER double-post!
+    // 5. Simulate entire week Mon 2030-01-07 -> Sun 2030-01-13 at 19:35 EAT!
+    const coveredCourses = new Set();
+    for (let dayOffset = 0; dayOffset < 7; dayOffset++) {
+      sentCalls.length = 0;
+      const dayUtcIso = new Date(Date.parse('2030-01-07T16:35:00.000Z') + dayOffset * 86400 * 1000).toISOString();
+      adsEngine.getEatNowParts = () => origEatParts(Date.parse(dayUtcIso));
+
+      const dayRep = await quizEngine.runScheduledCheck();
+      assert.strictEqual(dayRep.posted, true, `Day ${dayOffset} should post!`);
+      assert.strictEqual(dayRep.count, 10, `Day ${dayOffset} must post 10 MCQs (5 + 5)`);
+
+      const daySent = sentCalls.filter((c) => c.method === 'sendPoll' || (c.method === 'sendMessage' && c.body.parse_mode === 'HTML'));
+      assert.strictEqual(daySent.length, 10);
+      assert.ok(sentCalls.every((c) => c.token === 'TEST_TUTOR_TOKEN'));
+
+      // Check Monday specifically pulled from students' winning Chapter (index 1) for both courses!
+      if (dayOffset === 0) {
+        for (const mSlot of mondaySlots) {
+          const optsMeta = JSON.parse(mSlot.poll_options_json);
+          const expectedChapId = optsMeta[1].chapterId;
+          const updatedSlot = await db.prepare('SELECT * FROM telegram_weekly_schedule WHERE id = ?').get(mSlot.id);
+          assert.strictEqual(updatedSlot.chosen_chapter_id, expectedChapId, 'Must auto-select winning chapter from student poll votes!');
+          assert.strictEqual(Number(updatedSlot.winner_votes), 15);
+          assert.strictEqual(updatedSlot.status, 'POSTED');
+
+          const dayHist = await db
+            .prepare("SELECT * FROM telegram_daily_quiz_history WHERE posted_date_eat = '2030-01-07' AND course_id = ?")
+            .all(mSlot.course_id);
+          assert.strictEqual(dayHist.length, 5, 'Should log 5 Qs for course');
+          if (expectedChapId && expectedChapId !== 'MIXED') {
+            assert.ok(dayHist.every((h) => h.chapter_id === expectedChapId), 'All 5 Qs on Monday must come from winning Chapter!');
+          }
+        }
+        console.log('✅ Verified Monday tallied student votes via stopPoll & pulled 5+5 Qs from winning chapters!');
+      }
+
+      // Track all unique courses covered over the 7-day week
+      const daySlotsPosted = await db
+        .prepare("SELECT * FROM telegram_weekly_schedule WHERE week_key = '2030-01-07' AND day_index = ? AND status = 'POSTED'")
+        .all(dayOffset);
+      assert.strictEqual(daySlotsPosted.length, 2);
+      daySlotsPosted.forEach((s) => coveredCourses.add(s.course_id));
+    }
+
+    assert.strictEqual(coveredCourses.size, 14, 'ALL 14 Freshman courses must be covered by the end of the week!');
+    console.log('✅ Verified ALL 14 Freshman courses covered across 7 days (2 courses/day × 5 Qs = 10/day)!');
+
+    // 6. Verify Sunday evening (2030-01-13, >= 2 mins after quiz) triggers automatic Sunday chapter vote polls!
     sentCalls.length = 0;
-    adsEngine.getEatNowParts = () => origEatParts(Date.parse('2026-12-06T16:20:00.000Z'));
-    rep = await quizEngine.runScheduledCheck();
-    assert.strictEqual(rep.skipped, true);
-    assert.strictEqual(sentCalls.length, 0);
-    console.log('✅ Passed Tutor-Bot isolation, 19:00 EAT scheduled trigger, Topic #55 routing, sendPoll Quiz format & anti-double-post lock!');
+    adsEngine.getEatNowParts = () => origEatParts(Date.parse('2030-01-13T16:50:00.000Z')); // Sun 19:50 EAT
+    // Ensure last_posted_at is > 2 mins ago
+    await db
+      .prepare("UPDATE telegram_daily_quiz_config SET last_posted_at = ? WHERE id = 'default'")
+      .run(new Date(Date.now() - 5 * 60 * 1000).toISOString());
 
-    // 4. Test Tutor Bot Webhook (`/quiz` & callbacks)
-    sentCalls.length = 0;
-    await quizEngine.handleQuizWebhookUpdate({
-      message: {
-        from: { id: 999999 },
-        chat: { id: 999999, type: 'private' },
-        text: '/quiz'
-      }
-    }, 'tutor_sec');
-    assert.ok(sentCalls.some((c) => c.token === 'TEST_TUTOR_TOKEN' && c.body.text && c.body.text.includes('Daily MCQ Poster')));
-
-    await quizEngine.handleQuizWebhookUpdate({
-      callback_query: {
-        id: 'cb_qz_ts',
-        from: { id: 999999 },
-        data: 'qz:ts:2030',
-        message: { chat: { id: 999999 }, message_id: 800 }
-      }
-    }, 'tutor_sec');
-    assert.strictEqual((await quizEngine.getQuizConfig()).postTimeEat, '20:30');
-
-    await quizEngine.handleQuizWebhookUpdate({
-      callback_query: {
-        id: 'cb_qz_sn',
-        from: { id: 999999 },
-        data: 'qz:sn:3',
-        message: { chat: { id: 999999 }, message_id: 801 }
-      }
-    }, 'tutor_sec');
-    assert.strictEqual((await quizEngine.getQuizConfig()).questionsPerDay, 3);
-    console.log('✅ Passed dedicated Tutor Bot webhook /quiz controls & callbacks!');
+    const sundayPollTick = await quizEngine.runScheduledCheck();
+    assert.strictEqual(sundayPollTick.sundayPollsPosted, true, 'Sunday tick after daily quiz should auto-post next week chapter votes!');
+    assert.strictEqual(sundayPollTick.pollsCount, 14);
+    console.log('✅ Verified automatic Sunday chapter-vote trigger for next week!');
   } finally {
     adsEngine.getConfig = origGetConfig;
     adsEngine.callTelegram = origCallTg;
     adsEngine.getEatNowParts = origEatParts;
 
-    // Restore clean production config & remove ONLY test history rows
-    await db
-      .prepare("UPDATE telegram_ad_config SET active_campaign_id = ?, pending_action_json = NULL WHERE id = 'default'")
-      .run(realAdsCfg ? (realAdsCfg.active_campaign_id || null) : null);
-
+    // Clean up synthetic test schedule weeks & history
+    await db.prepare("DELETE FROM telegram_weekly_schedule WHERE week_key IN ('2030-01-07', '2030-01-14')").run();
     const afterHistRows = await db.prepare('SELECT id FROM telegram_daily_quiz_history').all();
     for (const r of afterHistRows) {
       if (!prevHistIds.has(r.id)) {
@@ -163,11 +195,18 @@ async function main() {
     }
 
     await db
+      .prepare("UPDATE telegram_ad_config SET active_campaign_id = ?, pending_action_json = NULL WHERE id = 'default'")
+      .run(realAdsCfg ? (realAdsCfg.active_campaign_id || null) : null);
+
+    // Restore original production Tutor Bot credentials + set requested autonomous schedule!
+    await db
       .prepare(`
         UPDATE telegram_daily_quiz_config
         SET status = ?, target_chat = ?, topic_id = ?, topic_name = ?,
-            post_time_eat = ?, questions_per_day = ?, course_id = ?,
-            difficulty = ?, poll_mode = ?, include_intro = ?,
+            post_time_eat = ?, questions_per_day = ?, courses_per_day = ?,
+            questions_per_course = ?, weekly_rotation = ?, sunday_chapter_poll = ?,
+            last_sunday_poll_date_eat = ?,
+            course_id = ?, difficulty = ?, poll_mode = ?, include_intro = ?,
             quiz_bot_token = ?, quiz_bot_username = ?, quiz_webhook_secret = ?,
             quiz_owner_telegram_id = ?, quiz_pending_action_json = NULL,
             last_posted_at = ?, last_posted_date_eat = ?,
@@ -179,8 +218,13 @@ async function main() {
         origQuizCfg ? origQuizCfg.targetChat : '@CLNfreshman444',
         origQuizCfg ? origQuizCfg.topicId : null,
         origQuizCfg ? origQuizCfg.topicName : '',
-        origQuizCfg ? origQuizCfg.postTimeEat : '19:00',
-        origQuizCfg ? origQuizCfg.questionsPerDay : 5,
+        origQuizCfg ? origQuizCfg.postTimeEat : '19:30',
+        origQuizCfg ? origQuizCfg.questionsPerDay : 10,
+        origQuizCfg ? origQuizCfg.coursesPerDay : 2,
+        origQuizCfg ? origQuizCfg.questionsPerCourse : 5,
+        origQuizCfg ? (origQuizCfg.weeklyRotation ? 1 : 0) : 1,
+        origQuizCfg ? (origQuizCfg.sundayChapterPoll ? 1 : 0) : 1,
+        origQuizCfg ? origQuizCfg.lastSundayPollDateEat : null,
         origQuizCfg ? (origQuizCfg.courseId || null) : null,
         origQuizCfg ? origQuizCfg.difficulty : 'ALL',
         origQuizCfg ? origQuizCfg.pollMode : 'POLL',
@@ -194,14 +238,14 @@ async function main() {
         origQuizCfg ? origQuizCfg.totalPosts : 0,
         origQuizCfg ? origQuizCfg.totalQuestionsSent : 0
       );
-    console.log('🧹 Restored clean production Daily Quiz state & cleared temporary test history.');
+    console.log('🧹 Restored clean production state & cleared test artifacts.');
   }
 
-  console.log('\n🎉 ALL DAILY QUIZ AUTO-POSTER TESTS PASSED 100%!');
+  console.log('\n🎉 ALL AUTONOMOUS WEEKLY CURRICULUM & SUNDAY POLL TESTS PASSED 100%!');
   process.exit(0);
 }
 
 main().catch((err) => {
-  console.error('❌ Daily Quiz test failed:', err);
+  console.error('❌ Test failed:', err);
   process.exit(1);
 });

@@ -409,6 +409,12 @@ const API = {
     });
   },
 
+  async postTelegramSundayChapterPolls() {
+    return await this.request('/admin/telegram-quiz/post-sunday-polls', {
+      method: 'POST'
+    });
+  },
+
   async resetTelegramQuizHistory(courseId = null) {
     return await this.request('/admin/telegram-quiz/reset-history', {
       method: 'POST',

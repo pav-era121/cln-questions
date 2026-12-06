@@ -39,8 +39,13 @@ class TelegramQuizEngine {
         target_chat TEXT NOT NULL DEFAULT '@CLNfreshman444',
         topic_id INTEGER,
         topic_name TEXT,
-        post_time_eat TEXT NOT NULL DEFAULT '19:00',
-        questions_per_day INTEGER NOT NULL DEFAULT 5,
+        post_time_eat TEXT NOT NULL DEFAULT '19:30',
+        questions_per_day INTEGER NOT NULL DEFAULT 10,
+        courses_per_day INTEGER NOT NULL DEFAULT 2,
+        questions_per_course INTEGER NOT NULL DEFAULT 5,
+        weekly_rotation INTEGER DEFAULT 1,
+        sunday_chapter_poll INTEGER DEFAULT 1,
+        last_sunday_poll_date_eat TEXT,
         course_id TEXT,
         difficulty TEXT DEFAULT 'ALL',
         poll_mode TEXT DEFAULT 'POLL',
@@ -63,11 +68,29 @@ class TelegramQuizEngine {
         question_id TEXT NOT NULL,
         course_id TEXT,
         course_name TEXT,
+        chapter_id TEXT,
         target_chat TEXT,
         topic_id INTEGER,
         post_mode TEXT,
         telegram_message_id TEXT,
         posted_date_eat TEXT,
+        posted_at TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS telegram_weekly_schedule (
+        id TEXT PRIMARY KEY,
+        week_key TEXT NOT NULL,
+        day_index INTEGER NOT NULL,
+        target_date_eat TEXT NOT NULL,
+        course_id TEXT NOT NULL,
+        course_name TEXT NOT NULL,
+        slot_order INTEGER NOT NULL,
+        poll_message_id TEXT,
+        poll_options_json TEXT,
+        chosen_chapter_id TEXT,
+        chosen_chapter_name TEXT,
+        winner_votes INTEGER DEFAULT 0,
+        status TEXT DEFAULT 'PENDING',
         posted_at TEXT
       );
     `);
@@ -78,13 +101,24 @@ class TelegramQuizEngine {
       'quiz_webhook_secret TEXT',
       'quiz_owner_telegram_id TEXT',
       'quiz_pairing_code TEXT',
-      'quiz_pending_action_json TEXT'
+      'quiz_pending_action_json TEXT',
+      'courses_per_day INTEGER DEFAULT 2',
+      'questions_per_course INTEGER DEFAULT 5',
+      'weekly_rotation INTEGER DEFAULT 1',
+      'sunday_chapter_poll INTEGER DEFAULT 1',
+      'last_sunday_poll_date_eat TEXT'
     ]) {
       try {
         await this.db.exec(`ALTER TABLE telegram_daily_quiz_config ADD COLUMN ${col};`);
       } catch (e) {
         // Column already exists
       }
+    }
+
+    try {
+      await this.db.exec('ALTER TABLE telegram_daily_quiz_history ADD COLUMN chapter_id TEXT;');
+    } catch (e) {
+      // Column already exists
     }
 
     const existing = await this.db
@@ -98,9 +132,10 @@ class TelegramQuizEngine {
         .prepare(`
           INSERT INTO telegram_daily_quiz_config
             (id, status, target_chat, topic_id, topic_name, post_time_eat, questions_per_day,
+             courses_per_day, questions_per_course, weekly_rotation, sunday_chapter_poll,
              course_id, difficulty, poll_mode, include_intro, quiz_pairing_code, quiz_webhook_secret,
              total_posts, total_questions_sent, updated_at)
-          VALUES ('default', 'ACTIVE', '@CLNfreshman444', NULL, '', '19:00', 5, NULL, 'ALL', 'POLL', 1, ?, ?, 0, 0, ?)
+          VALUES ('default', 'ACTIVE', '@CLNfreshman444', NULL, '', '19:30', 10, 2, 5, 1, 1, NULL, 'ALL', 'POLL', 1, ?, ?, 0, 0, ?)
         `)
         .run(pairingCode, webhookSecret, new Date().toISOString());
     } else if (!existing.quiz_pairing_code || !existing.quiz_webhook_secret) {
@@ -126,14 +161,23 @@ class TelegramQuizEngine {
   _hydrateConfig(r) {
     if (!r) return null;
     const token = r.quiz_bot_token || process.env.TELEGRAM_QUIZ_BOT_TOKEN || '';
+    const coursesPerDay = Math.max(1, Number(r.courses_per_day || 2));
+    const questionsPerCourse = Math.max(1, Number(r.questions_per_course || 5));
+    const weeklyRotation = Number(r.weekly_rotation !== undefined && r.weekly_rotation !== null ? r.weekly_rotation : 1) === 1;
+    const sundayChapterPoll = Number(r.sunday_chapter_poll !== undefined && r.sunday_chapter_poll !== null ? r.sunday_chapter_poll : 1) === 1;
     return {
       id: r.id,
       status: r.status || 'ACTIVE',
       targetChat: r.target_chat || '@CLNfreshman444',
       topicId: r.topic_id !== null && r.topic_id !== undefined ? Number(r.topic_id) : null,
       topicName: r.topic_name || '',
-      postTimeEat: r.post_time_eat || '19:00',
-      questionsPerDay: Number(r.questions_per_day || 5),
+      postTimeEat: r.post_time_eat || '19:30',
+      questionsPerDay: weeklyRotation ? (coursesPerDay * questionsPerCourse) : Number(r.questions_per_day || 10),
+      coursesPerDay,
+      questionsPerCourse,
+      weeklyRotation,
+      sundayChapterPoll,
+      lastSundayPollDateEat: r.last_sunday_poll_date_eat || null,
       courseId: r.course_id || '',
       difficulty: r.difficulty || 'ALL',
       pollMode: r.poll_mode || 'POLL',
@@ -310,17 +354,30 @@ class TelegramQuizEngine {
       ? `https://t.me/${cfg.quizBotUsername}?start=${cfg.quizPairingCode}`
       : null;
 
+    const eatNow = this.adsEngine.getEatNowParts();
+    const weekInfo = this.getEatWeekBounds(eatNow.dateStr);
+    const currentWeekPlan = await this.getWeeklySchedule(weekInfo.weekKey);
+    const nextWeekPlan = await this.getWeeklySchedule(weekInfo.nextWeekKey);
+
     return {
       ...safeCfg,
       maskedQuizToken,
       quizPairingLink,
       quizOwnerLinked: Boolean(cfg.quizOwnerTelegramId),
-      courseName: selectedCourse ? selectedCourse.name : 'Mixed (All Freshman Courses)',
-      courseShortName: selectedCourse ? selectedCourse.shortName : 'Mixed All Courses',
+      courseName: cfg.weeklyRotation
+        ? `🔄 Weekly Full Coverage (${cfg.coursesPerDay} courses/day × ${cfg.questionsPerCourse} Qs)`
+        : (selectedCourse ? selectedCourse.name : 'Mixed (All Freshman Courses)'),
+      courseShortName: cfg.weeklyRotation
+        ? `Weekly (${cfg.coursesPerDay}×${cfg.questionsPerCourse})`
+        : (selectedCourse ? selectedCourse.shortName : 'Mixed All Courses'),
       courses,
       usedQuestionsCount: Number((historyRow && historyRow.used_count) || 0),
       bankTotalCount: Number((bankTotalRow && bankTotalRow.total_count) || 0),
-      recentHistory
+      recentHistory,
+      currentWeekKey: weekInfo.weekKey,
+      nextWeekKey: weekInfo.nextWeekKey,
+      currentWeekPlan,
+      nextWeekPlan
     };
   }
 
@@ -337,8 +394,32 @@ class TelegramQuizEngine {
     const status = ['ACTIVE', 'PAUSED'].includes(input.status) ? input.status : existing.status;
     const postTimeEat = /^\d{2}:\d{2}$/.test(input.postTimeEat || '') ? input.postTimeEat : existing.postTimeEat;
 
-    let questionsPerDay = existing.questionsPerDay;
-    if (input.questionsPerDay !== undefined) {
+    let coursesPerDay = existing.coursesPerDay || 2;
+    if (input.coursesPerDay !== undefined) {
+      const cpd = parseInt(input.coursesPerDay, 10);
+      if (!Number.isNaN(cpd) && cpd >= 1 && cpd <= 5) {
+        coursesPerDay = cpd;
+      }
+    }
+
+    let questionsPerCourse = existing.questionsPerCourse || 5;
+    if (input.questionsPerCourse !== undefined) {
+      const qpc = parseInt(input.questionsPerCourse, 10);
+      if (!Number.isNaN(qpc) && qpc >= 1 && qpc <= 10) {
+        questionsPerCourse = qpc;
+      }
+    }
+
+    const weeklyRotation = input.weeklyRotation !== undefined
+      ? (input.weeklyRotation ? 1 : 0)
+      : (existing.weeklyRotation ? 1 : 0);
+
+    const sundayChapterPoll = input.sundayChapterPoll !== undefined
+      ? (input.sundayChapterPoll ? 1 : 0)
+      : (existing.sundayChapterPoll ? 1 : 0);
+
+    let questionsPerDay = weeklyRotation ? (coursesPerDay * questionsPerCourse) : existing.questionsPerDay;
+    if (!weeklyRotation && input.questionsPerDay !== undefined) {
       const n = parseInt(input.questionsPerDay, 10);
       if (!Number.isNaN(n) && n >= 1 && n <= 15) {
         questionsPerDay = n;
@@ -375,8 +456,9 @@ class TelegramQuizEngine {
       .prepare(`
         UPDATE telegram_daily_quiz_config
         SET status = ?, target_chat = ?, topic_id = ?, topic_name = ?,
-            post_time_eat = ?, questions_per_day = ?, course_id = ?,
-            difficulty = ?, poll_mode = ?, include_intro = ?, updated_at = ?
+            post_time_eat = ?, questions_per_day = ?, courses_per_day = ?,
+            questions_per_course = ?, weekly_rotation = ?, sunday_chapter_poll = ?,
+            course_id = ?, difficulty = ?, poll_mode = ?, include_intro = ?, updated_at = ?
         WHERE id = 'default'
       `)
       .run(
@@ -386,6 +468,10 @@ class TelegramQuizEngine {
         topicName,
         postTimeEat,
         questionsPerDay,
+        coursesPerDay,
+        questionsPerCourse,
+        weeklyRotation,
+        sundayChapterPoll,
         courseId,
         difficulty,
         pollMode,
@@ -466,7 +552,7 @@ class TelegramQuizEngine {
     return opts.every((o) => o.length >= 1 && o.length <= 100);
   }
 
-  async _queryCandidatePool({ courseId, difficulty, pollOnly, excludeIds = [] }) {
+  async _queryCandidatePool({ courseId, chapterId = null, difficulty, pollOnly, excludeIds = [] }) {
     const clauses = [
       'c.is_private = 0',
       "c.status = 'ACTIVE'",
@@ -486,6 +572,10 @@ class TelegramQuizEngine {
       clauses.push('c.id = ?');
       params.push(courseId);
     }
+    if (chapterId) {
+      clauses.push('ch.id = ?');
+      params.push(chapterId);
+    }
     if (difficulty && difficulty !== 'ALL') {
       clauses.push('qu.difficulty = ?');
       params.push(difficulty);
@@ -503,16 +593,386 @@ class TelegramQuizEngine {
     }
 
     const sql = `
-      SELECT qu.*, qz.title as quiz_title, ch.name as chapter_name, c.id as course_id, c.name as course_name
+      SELECT qu.*, qz.title as quiz_title, ch.id as chapter_id, ch.name as chapter_name, c.id as course_id, c.name as course_name
       FROM questions qu
       JOIN quizzes qz ON qu.quiz_id = qz.id
       JOIN chapters ch ON qz.chapter_id = ch.id
       JOIN courses c ON ch.course_id = c.id
       WHERE ${clauses.join(' AND ')}
       ORDER BY RANDOM()
-      LIMIT 120
+      LIMIT 200
     `;
     return await this.db.prepare(sql).all(...params);
+  }
+
+  _addDays(dateStr, daysToAdd) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + daysToAdd));
+    const yy = dt.getUTCFullYear();
+    const mm = String(dt.getUTCMonth() + 1).padStart(2, '0');
+    const dd = String(dt.getUTCDate()).padStart(2, '0');
+    return `${yy}-${mm}-${dd}`;
+  }
+
+  getEatWeekBounds(dateStr) {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d));
+    const utcDow = dt.getUTCDay(); // 0=Sun..6=Sat
+    const dowMon0 = (utcDow + 6) % 7; // 0=Mon..6=Sun
+    const weekKey = this._addDays(dateStr, -dowMon0);
+    const nextWeekKey = this._addDays(weekKey, 7);
+    return {
+      weekKey,
+      weekEndDate: this._addDays(weekKey, 6),
+      nextWeekKey,
+      nextWeekEndDate: this._addDays(nextWeekKey, 6),
+      dayIndex: dowMon0
+    };
+  }
+
+  async listCourseChapters(courseId) {
+    await this.ensureReady();
+    const rows = await this.db.prepare(`
+      SELECT ch.id, ch.name, ch.chapter_order,
+             COUNT(qu.id) as qcount,
+             SUM(CASE WHEN LENGTH(TRIM(qu.question_text)) <= 245 AND LENGTH(TRIM(qu.option_a)) <= 100 AND LENGTH(TRIM(qu.option_b)) <= 100 AND LENGTH(TRIM(qu.option_c)) <= 100 AND LENGTH(TRIM(qu.option_d)) <= 100 THEN 1 ELSE 0 END) as poll_ready
+      FROM chapters ch
+      JOIN quizzes qz ON qz.chapter_id = ch.id AND qz.status = 'ACTIVE'
+      JOIN questions qu ON qu.quiz_id = qz.id
+      WHERE ch.course_id = ? AND ch.status = 'ACTIVE' AND ch.id != 'ch_arena'
+      GROUP BY ch.id
+      HAVING qcount > 0
+      ORDER BY ch.chapter_order ASC, ch.name ASC
+    `).all(courseId);
+
+    return rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      order: Number(r.chapter_order || 0),
+      qcount: Number(r.qcount || 0),
+      pollReady: Number(r.poll_ready || 0)
+    }));
+  }
+
+  async getWeeklySchedule(weekKey) {
+    await this.ensureReady();
+    return await this.db
+      .prepare('SELECT * FROM telegram_weekly_schedule WHERE week_key = ? ORDER BY day_index ASC, slot_order ASC')
+      .all(weekKey);
+  }
+
+  async ensureWeeklySchedule(weekKey, coursesPerDay = 2) {
+    await this.ensureReady();
+    const existing = await this.getWeeklySchedule(weekKey);
+    if (existing.length > 0) return existing;
+
+    const courses = await this.listAvailableCourses();
+    if (courses.length === 0) return [];
+
+    // Shuffle courses randomly for fresh weekly ordering
+    const shuffled = [...courses];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+
+    const perDay = Math.max(1, coursesPerDay);
+    const totalNeeded = Math.max(shuffled.length, 7 * perDay);
+    const dayCounts = new Array(7).fill(0);
+
+    for (let i = 0; i < totalNeeded; i++) {
+      const course = shuffled[i % shuffled.length];
+      const dayIndex = Math.floor(i / perDay) % 7;
+      dayCounts[dayIndex] += 1;
+      const slotOrder = dayCounts[dayIndex];
+      const targetDateEat = this._addDays(weekKey, dayIndex);
+      const id = `wk_${weekKey}_d${dayIndex}_s${slotOrder}_${course.id}`;
+
+      await this.db
+        .prepare(`
+          INSERT OR IGNORE INTO telegram_weekly_schedule
+            (id, week_key, day_index, target_date_eat, course_id, course_name, slot_order, status)
+          VALUES (?, ?, ?, ?, ?, ?, ?, 'PENDING')
+        `)
+        .run(id, weekKey, dayIndex, targetDateEat, course.id, course.name, slotOrder);
+    }
+
+    return await this.getWeeklySchedule(weekKey);
+  }
+
+  _shortenChapterLabel(rawName) {
+    let txt = this.cleanText(rawName)
+      .replace(/^CHAPTER\s+0*(\d+)\s*[:.\-]?\s*/i, 'Ch $1: ')
+      .replace(/^Chapter\s+(One|Two|Three|Four|Five)\s*[:.\-]?\s*/i, (_, w) => {
+        const m = { one: 1, two: 2, three: 3, four: 4, five: 5 };
+        return `Ch ${m[w.toLowerCase()] || w}: `;
+      })
+      .replace(/^UNIT\s+0*(\d+)\s*[:.\-]?\s*/i, 'Unit $1: ');
+    if (txt.length > 96) {
+      txt = txt.slice(0, 93).trim() + '...';
+    }
+    return txt;
+  }
+
+  _buildChapterPollOptions(chapters, weekKey) {
+    if (!chapters || chapters.length === 0) return [];
+
+    let selected = chapters;
+    let includeMixedOption = false;
+
+    // Telegram polls support max 10 options
+    if (chapters.length > 10) {
+      // Deterministic rotating offset per week so all chapters (e.g. Ch 1..13) rotate into voting!
+      const weekNum = Math.floor(Date.parse(`${weekKey}T00:00:00Z`) / (7 * 86400 * 1000)) || 0;
+      const start = (weekNum * 4) % chapters.length;
+      const rotated = [];
+      for (let i = 0; i < 9; i++) {
+        rotated.push(chapters[(start + i) % chapters.length]);
+      }
+      rotated.sort((a, b) => a.order - b.order);
+      selected = rotated;
+      includeMixedOption = true;
+    }
+
+    const opts = selected.map((ch) => ({
+      chapterId: ch.id,
+      chapterName: ch.name,
+      label: this._shortenChapterLabel(ch.name),
+      isMixed: false
+    }));
+
+    if (includeMixedOption || opts.length < 2) {
+      opts.push({
+        chapterId: null,
+        chapterName: 'Mixed / Any Chapters',
+        label: '🎲 Mixed / Any Chapters',
+        isMixed: true
+      });
+    }
+
+    return opts.slice(0, 10);
+  }
+
+  async postSundayChapterPolls(options = { isScheduled: false }) {
+    await this.ensureReady();
+    const quizCfg = await this.getQuizConfig();
+    if (!quizCfg || !quizCfg.quizBotToken) {
+      throw new Error('Connect your CLN Freshman Tutor Bot token first.');
+    }
+
+    const botToken = quizCfg.quizBotToken;
+    const targetChat = options.targetChatOverride || quizCfg.targetChat;
+    const topicId = options.topicIdOverride !== undefined ? options.topicIdOverride : quizCfg.topicId;
+    const threadProps = topicId && Number(topicId) > 1 ? { message_thread_id: Number(topicId) } : {};
+
+    const eatNow = this.adsEngine.getEatNowParts();
+    const bounds = this.getEatWeekBounds(eatNow.dateStr);
+    const targetWeekKey = options.weekKeyOverride || bounds.nextWeekKey;
+    const weekEnd = this._addDays(targetWeekKey, 6);
+
+    const plan = await this.ensureWeeklySchedule(targetWeekKey, quizCfg.coursesPerDay || 2);
+    // Deduplicate courses in case total slots > unique courses (e.g. 14 unique)
+    const uniqueCourseSlots = [];
+    const seenCourseIds = new Set();
+    for (const slot of plan) {
+      if (!seenCourseIds.has(slot.course_id)) {
+        seenCourseIds.add(slot.course_id);
+        uniqueCourseSlots.push(slot);
+      }
+    }
+
+    await this.adsEngine.callTelegram(botToken, 'sendMessage', {
+      chat_id: targetChat,
+      text:
+        `🗳️ SUNDAY CHAPTER VOTE — NEXT WEEK'S DAILY QUIZZES!\n\n` +
+        `📅 Week: ${targetWeekKey} → ${weekEnd}\n` +
+        `📚 Coverage: All ${uniqueCourseSlots.length} Freshman courses (${quizCfg.coursesPerDay || 2} subjects/day × ${quizCfg.questionsPerCourse || 5} Qs @ ${quizCfg.postTimeEat} EAT)\n\n` +
+        `👇 Vote below for which CHAPTER of each course we should quiz you on next week! The winning chapter is chosen automatically.`,
+      ...threadProps
+    });
+
+    const sentPolls = [];
+    for (let i = 0; i < uniqueCourseSlots.length; i++) {
+      const slot = uniqueCourseSlots[i];
+      const chapters = await this.listCourseChapters(slot.course_id);
+      const pollOpts = this._buildChapterPollOptions(chapters, targetWeekKey);
+      if (pollOpts.length < 2) continue;
+
+      const shortCourse = this.shortCourseName(slot.course_name);
+      const pollQuestion = `🗳️ [${shortCourse}] Which chapter for next week?`.slice(0, 295);
+
+      const res = await this.adsEngine.callTelegram(botToken, 'sendPoll', {
+        chat_id: targetChat,
+        question: pollQuestion,
+        options: pollOpts.map((o) => o.label),
+        type: 'regular',
+        is_anonymous: true,
+        allows_multiple_answers: false,
+        ...threadProps
+      });
+
+      const pollMsgId = String(res.message_id);
+      const optsJson = JSON.stringify(pollOpts.map((o) => ({
+        chapterId: o.chapterId,
+        chapterName: o.chapterName,
+        isMixed: o.isMixed
+      })));
+
+      // Store poll reference on ALL slots of this course in targetWeekKey
+      await this.db
+        .prepare(`
+          UPDATE telegram_weekly_schedule
+          SET poll_message_id = ?, poll_options_json = ?
+          WHERE week_key = ? AND course_id = ?
+        `)
+        .run(pollMsgId, optsJson, targetWeekKey, slot.course_id);
+
+      sentPolls.push({ courseName: slot.course_name, pollMessageId: pollMsgId });
+
+      if (i < uniqueCourseSlots.length - 1) {
+        await new Promise((r) => setTimeout(r, 120));
+      }
+    }
+
+    if (options && options.isScheduled) {
+      await this.db
+        .prepare('UPDATE telegram_daily_quiz_config SET last_sunday_poll_date_eat = ?, updated_at = ? WHERE id = ?')
+        .run(eatNow.dateStr, new Date().toISOString(), 'default');
+    }
+
+    return {
+      success: true,
+      weekKey: targetWeekKey,
+      pollsCount: sentPolls.length,
+      sentPolls
+    };
+  }
+
+  async _resolveChapterForSlot(slot, botToken, targetChat) {
+    if (slot.chosen_chapter_id) {
+      return {
+        chapterId: slot.chosen_chapter_id === 'MIXED' ? null : slot.chosen_chapter_id,
+        chapterName: slot.chosen_chapter_name || 'Mixed Chapters',
+        votes: Number(slot.winner_votes || 0),
+        fromVote: Number(slot.winner_votes || 0) > 0
+      };
+    }
+
+    let chosen = null;
+    let votes = 0;
+
+    if (slot.poll_message_id && slot.poll_options_json) {
+      try {
+        const pollOptionsMeta = JSON.parse(slot.poll_options_json);
+        const stoppedPoll = await this.adsEngine.callTelegram(botToken, 'stopPoll', {
+          chat_id: targetChat,
+          message_id: Number(slot.poll_message_id)
+        });
+
+        const counts = (stoppedPoll && stoppedPoll.options) ? stoppedPoll.options.map((o) => Number(o.voter_count || 0)) : [];
+        const maxVotes = counts.length > 0 ? Math.max(...counts) : 0;
+
+        if (maxVotes > 0) {
+          const tiedIndices = [];
+          counts.forEach((v, idx) => {
+            if (v === maxVotes) tiedIndices.push(idx);
+          });
+          const winIdx = tiedIndices[Math.floor(Math.random() * tiedIndices.length)];
+          const meta = pollOptionsMeta[winIdx];
+          if (meta) {
+            chosen = meta.isMixed
+              ? { chapterId: 'MIXED', chapterName: 'Mixed Chapters (Students Voted)' }
+              : { chapterId: meta.chapterId, chapterName: meta.chapterName };
+            votes = maxVotes;
+          }
+        }
+      } catch (err) {
+        console.warn(`stopPoll failed for slot ${slot.id}:`, err.message);
+      }
+    }
+
+    // Fallback when 0 students voted or no Sunday poll existed yet: pick best unposted chapter automatically!
+    if (!chosen) {
+      const chapters = await this.listCourseChapters(slot.course_id);
+      if (chapters.length > 0) {
+        const recentChRows = await this.db
+          .prepare('SELECT DISTINCT chapter_id FROM telegram_daily_quiz_history WHERE course_id = ? AND chapter_id IS NOT NULL ORDER BY posted_at DESC LIMIT 20')
+          .all(slot.course_id);
+        const usedChSet = new Set(recentChRows.map((r) => r.chapter_id));
+        const unvisited = chapters.filter((ch) => !usedChSet.has(ch.id));
+        const pool = unvisited.length > 0 ? unvisited : chapters;
+        // Prefer chapters with strong poll-ready counts, keeping progression fresh
+        pool.sort((a, b) => (b.pollReady - a.pollReady) || (a.order - b.order));
+        const topSlice = pool.slice(0, Math.min(3, pool.length));
+        const pick = topSlice[Math.floor(Math.random() * topSlice.length)];
+        chosen = { chapterId: pick.id, chapterName: pick.name };
+      } else {
+        chosen = { chapterId: 'MIXED', chapterName: 'All Chapters' };
+      }
+    }
+
+    await this.db
+      .prepare(`
+        UPDATE telegram_weekly_schedule
+        SET chosen_chapter_id = ?, chosen_chapter_name = ?, winner_votes = ?
+        WHERE id = ?
+      `)
+      .run(chosen.chapterId, chosen.chapterName, votes, slot.id);
+
+    return {
+      chapterId: chosen.chapterId === 'MIXED' ? null : chosen.chapterId,
+      chapterName: chosen.chapterName,
+      votes,
+      fromVote: votes > 0
+    };
+  }
+
+  async _pickQuestionsForCourse({ courseId, chapterId, count, difficulty = 'ALL', pollMode = 'POLL' }) {
+    const pollFirst = pollMode === 'POLL';
+    let picked = [];
+
+    const addFromQuery = async (opts) => {
+      if (picked.length >= count) return;
+      const rows = await this._queryCandidatePool({
+        ...opts,
+        difficulty,
+        excludeIds: picked.map((p) => p.id)
+      });
+      for (const r of rows) {
+        picked.push(r);
+        if (picked.length >= count) break;
+      }
+    };
+
+    // 1. Exact course + voted chapter (poll-compatible first)
+    if (chapterId) {
+      await addFromQuery({ courseId, chapterId, pollOnly: pollFirst });
+      if (picked.length < count && pollFirst) {
+        await addFromQuery({ courseId, chapterId, pollOnly: false });
+      }
+    }
+
+    // 2. Top up from rest of the same course if chapter had < count unposted
+    if (picked.length < count) {
+      await addFromQuery({ courseId, chapterId: null, pollOnly: pollFirst });
+      if (picked.length < count && pollFirst) {
+        await addFromQuery({ courseId, chapterId: null, pollOnly: false });
+      }
+    }
+
+    // 3. Recycle this course's history if the entire course bank was completed
+    if (picked.length < count) {
+      await this.resetQuizHistory(courseId);
+      if (chapterId) {
+        await addFromQuery({ courseId, chapterId, pollOnly: pollFirst });
+      }
+      await addFromQuery({ courseId, chapterId: null, pollOnly: pollFirst });
+      if (picked.length < count && pollFirst) {
+        await addFromQuery({ courseId, chapterId: null, pollOnly: false });
+      }
+    }
+
+    return picked.slice(0, count);
   }
 
   _selectDiverseBatch(candidates, count, spreadCourses) {
@@ -527,7 +987,6 @@ class TelegramQuizEngine {
 
     const picked = [];
     const courseIds = Array.from(byCourse.keys());
-    // Shuffle courseIds
     for (let i = courseIds.length - 1; i > 0; i--) {
       const j = Math.floor(Math.random() * (i + 1));
       [courseIds[i], courseIds[j]] = [courseIds[j], courseIds[i]];
@@ -562,7 +1021,6 @@ class TelegramQuizEngine {
       pollOnly: pollFirst
     });
 
-    // If poll-sized unposted pool was smaller than requested count, fallback to any unposted or recycle history
     if (candidates.length < count && pollFirst) {
       const nonPoll = await this._queryCandidatePool({
         courseId: cfg.courseId || null,
@@ -577,7 +1035,6 @@ class TelegramQuizEngine {
 
     let picked = this._selectDiverseBatch(candidates, count, spreadCourses);
 
-    // If bank was completely exhausted for this filter, reset history for this scope and pick remaining
     if (picked.length < count) {
       await this.resetQuizHistory(cfg.courseId || null);
       const excludeIds = picked.map((x) => x.id);
@@ -628,12 +1085,10 @@ class TelegramQuizEngine {
         });
         return { messageId: String(res.message_id), mode: 'POLL' };
       } catch (pollErr) {
-        // If chat disallows polls or edge-case Unicode length exceeds limit, fall back cleanly to Spoiler Text MCQ
         console.warn('sendPoll fallback to spoiler text:', pollErr.message);
       }
     }
 
-    // Fallback or Text Mode: Formatted HTML MCQ with hidden <tg-spoiler> Answer
     const expl = this.cleanPollExplanation(q.explanation);
     const bodyHtml =
       `<b>Q${index + 1}/${total} &bull; ${this.escapeHtml(q.course_name)}</b>` +
@@ -664,23 +1119,93 @@ class TelegramQuizEngine {
     const botToken = quizCfg.quizBotToken;
     const targetChat = options.targetChatOverride || quizCfg.targetChat;
     const topicId = options.topicIdOverride !== undefined ? options.topicIdOverride : quizCfg.topicId;
-    const picked = await this.pickDailyQuestions(quizCfg);
+    const threadProps = topicId && Number(topicId) > 1 ? { message_thread_id: Number(topicId) } : {};
+    const eatNow = this.adsEngine.getEatNowParts();
+
+    let picked = [];
+    let focusLabel = '';
+    const postedSlotIds = [];
+    let introLines = [];
+
+    if (quizCfg.weeklyRotation) {
+      const weekInfo = this.getEatWeekBounds(eatNow.dateStr);
+      const coursesPerDay = quizCfg.coursesPerDay || 2;
+      const qPerCourse = quizCfg.questionsPerCourse || 5;
+      await this.ensureWeeklySchedule(weekInfo.weekKey, coursesPerDay);
+
+      let todaySlots = await this.db
+        .prepare(`
+          SELECT * FROM telegram_weekly_schedule
+          WHERE week_key = ? AND target_date_eat = ? AND status = 'PENDING'
+          ORDER BY slot_order ASC
+        `)
+        .all(weekInfo.weekKey, eatNow.dateStr);
+
+      // If today's slots were already posted (e.g. second manual click today), pick remaining PENDING slots in this week
+      if (todaySlots.length === 0) {
+        todaySlots = await this.db
+          .prepare(`
+            SELECT * FROM telegram_weekly_schedule
+            WHERE week_key = ? AND status = 'PENDING'
+            ORDER BY day_index ASC, slot_order ASC
+            LIMIT ?
+          `)
+          .all(weekInfo.weekKey, coursesPerDay);
+      }
+
+      // If all 7 days of the week are already marked POSTED, pick random courses for extra manual drop
+      let subjectsSummary = [];
+      if (todaySlots.length > 0) {
+        for (let sIdx = 0; sIdx < todaySlots.length; sIdx++) {
+          const slot = todaySlots[sIdx];
+          const chChoice = await this._resolveChapterForSlot(slot, botToken, targetChat);
+          const qs = await this._pickQuestionsForCourse({
+            courseId: slot.course_id,
+            chapterId: chChoice.chapterId,
+            count: qPerCourse,
+            difficulty: quizCfg.difficulty || 'ALL',
+            pollMode: quizCfg.pollMode || 'POLL'
+          });
+          picked.push(...qs);
+          postedSlotIds.push(slot.id);
+          const voteBadge = chChoice.fromVote ? ` (🗳️ ${chChoice.votes} votes)` : '';
+          subjectsSummary.push(`${slot.course_name} [${this._shortenChapterLabel(chChoice.chapterName)}]`);
+          introLines.push(`${sIdx + 1}️⃣ ${slot.course_name} — ${this._shortenChapterLabel(chChoice.chapterName)} (${qs.length} Qs${voteBadge})`);
+        }
+      } else {
+        const fallbackCourses = (await this.listAvailableCourses()).sort(() => 0.5 - Math.random()).slice(0, coursesPerDay);
+        for (let sIdx = 0; sIdx < fallbackCourses.length; sIdx++) {
+          const c = fallbackCourses[sIdx];
+          const qs = await this._pickQuestionsForCourse({
+            courseId: c.id,
+            chapterId: null,
+            count: qPerCourse,
+            difficulty: quizCfg.difficulty || 'ALL',
+            pollMode: quizCfg.pollMode || 'POLL'
+          });
+          picked.push(...qs);
+          subjectsSummary.push(c.name);
+          introLines.push(`${sIdx + 1}️⃣ ${c.name} (${qs.length} Qs)`);
+        }
+      }
+      focusLabel = subjectsSummary.join(' + ') || 'Weekly Subjects';
+    } else {
+      picked = await this.pickDailyQuestions(quizCfg);
+      const courses = await this.listAvailableCourses();
+      const selectedCourse = quizCfg.courseId ? courses.find((c) => c.id === quizCfg.courseId) : null;
+      focusLabel = selectedCourse ? selectedCourse.name : 'Mixed All Freshman Courses';
+      introLines = [`📚 Focus: ${focusLabel}`];
+    }
 
     if (picked.length === 0) {
       throw new Error('No eligible public Freshman questions found in the database.');
     }
 
-    const threadProps = topicId && Number(topicId) > 1 ? { message_thread_id: Number(topicId) } : {};
-    const courses = await this.listAvailableCourses();
-    const selectedCourse = quizCfg.courseId ? courses.find((c) => c.id === quizCfg.courseId) : null;
-    const focusLabel = selectedCourse ? selectedCourse.name : 'Mixed All Freshman Courses';
-    const eatNow = this.adsEngine.getEatNowParts();
-
     if (quizCfg.includeIntro) {
       const introText =
-        `🧠 Daily CLN Freshman Challenge — ${picked.length} Practice Question${picked.length > 1 ? 's' : ''}!\n\n` +
-        `📚 Focus: ${focusLabel}\n` +
-        `🗓️ Date: ${eatNow.dateStr}\n\n` +
+        `🧠 Daily CLN Freshman Quiz — ${picked.length} Questions!\n` +
+        `🗓️ ${eatNow.dateStr} • ${quizCfg.postTimeEat} EAT\n\n` +
+        `${introLines.join('\n')}\n\n` +
         `👇 Tap your answers below to see instant scores & explanations!`;
 
       await this.adsEngine.callTelegram(botToken, 'sendMessage', {
@@ -710,14 +1235,15 @@ class TelegramQuizEngine {
       await this.db
         .prepare(`
           INSERT INTO telegram_daily_quiz_history
-            (id, question_id, course_id, course_name, target_chat, topic_id, post_mode, telegram_message_id, posted_date_eat, posted_at)
-          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (id, question_id, course_id, course_name, chapter_id, target_chat, topic_id, post_mode, telegram_message_id, posted_date_eat, posted_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `)
         .run(
           histId,
           q.id,
           q.course_id,
           q.course_name,
+          q.chapter_id || null,
           targetChat,
           topicId,
           res.mode,
@@ -729,16 +1255,23 @@ class TelegramQuizEngine {
       sentResults.push({
         questionId: q.id,
         courseName: q.course_name,
+        chapterId: q.chapter_id || null,
         mode: res.mode,
         messageId: res.messageId
       });
 
       if (i < picked.length - 1) {
-        await new Promise((r) => setTimeout(r, 250));
+        await new Promise((r) => setTimeout(r, 150));
       }
     }
 
     const nowIso = new Date().toISOString();
+    for (const sid of postedSlotIds) {
+      await this.db
+        .prepare("UPDATE telegram_weekly_schedule SET status = 'POSTED', posted_at = ? WHERE id = ?")
+        .run(nowIso, sid);
+    }
+
     if (options && options.isScheduled) {
       await this.db
         .prepare(`
@@ -785,59 +1318,108 @@ class TelegramQuizEngine {
       return { skipped: true, reason: 'Daily Quiz is paused', eatNow };
     }
 
-    if (quizCfg.lastPostedDateEat === eatNow.dateStr) {
-      return { skipped: true, reason: 'Already posted today', eatNow };
-    }
-
-    if (eatNow.hhmm < (quizCfg.postTimeEat || '19:00')) {
-      return { skipped: true, reason: `Waiting until ${quizCfg.postTimeEat} EAT`, eatNow };
-    }
-
-    const claim = await this.db
-      .prepare(`
-        UPDATE telegram_daily_quiz_config
-        SET last_posted_date_eat = ?
-        WHERE id = 'default' AND (last_posted_date_eat IS NULL OR last_posted_date_eat != ?)
-      `)
-      .run(eatNow.dateStr, eatNow.dateStr);
-
-    if (!claim || claim.changes === 0) {
-      return { skipped: true, reason: 'Locked by concurrent run', eatNow };
-    }
-
     const notifyOwnerId = quizCfg.quizOwnerTelegramId || ((await this.adsEngine.getConfig().catch(() => null)) || {}).owner_telegram_id;
 
-    try {
-      const res = await this.postDailyQuizNow({ isScheduled: true });
-
-      if (notifyOwnerId) {
-        const topicLabel = quizCfg.topicName ? ` (${quizCfg.topicName})` : (quizCfg.topicId ? ` (Topic #${quizCfg.topicId})` : '');
-        await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
-          chat_id: notifyOwnerId,
-          text:
-            `🧠 Daily Quiz Auto-Posted!\n\n` +
-            `✅ Sent ${res.count} MCQs to ${res.targetChat}${topicLabel}\n` +
-            `📚 Focus: ${res.focusLabel}\n` +
-            `🕒 Time: ${eatNow.formatted}`
-        }).catch(() => {});
+    // 1. Check Today's Daily Quiz (2 courses × 5 Qs = 10 MCQs at postTimeEat)
+    if (quizCfg.lastPostedDateEat !== eatNow.dateStr) {
+      if (eatNow.hhmm < (quizCfg.postTimeEat || '19:30')) {
+        return { skipped: true, reason: `Waiting until ${quizCfg.postTimeEat} EAT`, eatNow };
       }
 
-      return { posted: true, count: res.count, focusLabel: res.focusLabel, eatNow };
-    } catch (err) {
-      await this.db
-        .prepare("UPDATE telegram_daily_quiz_config SET last_posted_date_eat = NULL WHERE id = 'default'")
-        .run()
-        .catch(() => {});
+      const claim = await this.db
+        .prepare(`
+          UPDATE telegram_daily_quiz_config
+          SET last_posted_date_eat = ?
+          WHERE id = 'default' AND (last_posted_date_eat IS NULL OR last_posted_date_eat != ?)
+        `)
+        .run(eatNow.dateStr, eatNow.dateStr);
 
-      if (notifyOwnerId) {
-        await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
-          chat_id: notifyOwnerId,
-          text: `⚠️ Failed to auto-post Daily Quiz to ${quizCfg.targetChat}:\n${err.message}\n\nMake sure your CLN Freshman Tutor bot is an Admin in that group with Post Messages permission.`
-        }).catch(() => {});
+      if (!claim || claim.changes === 0) {
+        return { skipped: true, reason: 'Locked by concurrent run', eatNow };
       }
 
-      return { error: err.message, eatNow };
+      try {
+        const res = await this.postDailyQuizNow({ isScheduled: true });
+
+        if (notifyOwnerId) {
+          const topicLabel = quizCfg.topicName ? ` (${quizCfg.topicName})` : (quizCfg.topicId ? ` (Topic #${quizCfg.topicId})` : '');
+          await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
+            chat_id: notifyOwnerId,
+            text:
+              `🧠 Daily Quiz Auto-Posted!\n\n` +
+              `✅ Sent ${res.count} MCQs to ${res.targetChat}${topicLabel}\n` +
+              `📚 Subjects: ${res.focusLabel}\n` +
+              `🕒 Time: ${eatNow.formatted}`
+          }).catch(() => {});
+        }
+
+        return { posted: true, count: res.count, focusLabel: res.focusLabel, eatNow };
+      } catch (err) {
+        await this.db
+          .prepare("UPDATE telegram_daily_quiz_config SET last_posted_date_eat = NULL WHERE id = 'default'")
+          .run()
+          .catch(() => {});
+
+        if (notifyOwnerId) {
+          await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
+            chat_id: notifyOwnerId,
+            text: `⚠️ Failed to auto-post Daily Quiz to ${quizCfg.targetChat}:\n${err.message}`
+          }).catch(() => {});
+        }
+
+        return { error: err.message, eatNow };
+      }
     }
+
+    // 2. Every Sunday after Daily Quiz has posted (+>= 2 mins gap so Telegram 20 msg/min limit is never hit):
+    //    Automatically ask students which chapter of each course they want next week!
+    if (
+      quizCfg.sundayChapterPoll &&
+      quizCfg.weeklyRotation &&
+      eatNow.dayOfWeek === 0 &&
+      quizCfg.lastSundayPollDateEat !== eatNow.dateStr
+    ) {
+      const lastPostedMs = quizCfg.lastPostedAt ? Date.parse(quizCfg.lastPostedAt) : 0;
+      if (Date.now() - lastPostedMs < 90 * 1000) {
+        return { skipped: true, reason: 'Waiting 2 mins after Sunday quiz before posting chapter vote polls', eatNow };
+      }
+
+      const pollClaim = await this.db
+        .prepare(`
+          UPDATE telegram_daily_quiz_config
+          SET last_sunday_poll_date_eat = ?
+          WHERE id = 'default' AND (last_sunday_poll_date_eat IS NULL OR last_sunday_poll_date_eat != ?)
+        `)
+        .run(eatNow.dateStr, eatNow.dateStr);
+
+      if (!pollClaim || pollClaim.changes === 0) {
+        return { skipped: true, reason: 'Sunday chapter polls locked by concurrent run', eatNow };
+      }
+
+      try {
+        const pollRes = await this.postSundayChapterPolls({ isScheduled: true });
+
+        if (notifyOwnerId) {
+          await this.adsEngine.callTelegram(quizCfg.quizBotToken, 'sendMessage', {
+            chat_id: notifyOwnerId,
+            text:
+              `🗳️ Sunday Weekly Chapter Vote Polls Posted!\n\n` +
+              `✅ Sent ${pollRes.pollsCount} course chapter polls for week ${pollRes.weekKey}.\n` +
+              `🤖 Next week's 5+5 daily MCQs will automatically pull from the winning chapters!`
+          }).catch(() => {});
+        }
+
+        return { sundayPollsPosted: true, pollsCount: pollRes.pollsCount, weekKey: pollRes.weekKey, eatNow };
+      } catch (err) {
+        await this.db
+          .prepare("UPDATE telegram_daily_quiz_config SET last_sunday_poll_date_eat = NULL WHERE id = 'default'")
+          .run()
+          .catch(() => {});
+        return { error: err.message, eatNow };
+      }
+    }
+
+    return { skipped: true, reason: 'Already posted today', eatNow };
   }
 
   // ==========================================
