@@ -808,9 +808,57 @@ class TelegramAdsEngine {
         const firstWithCaption = (payload.items || []).find((i) => i.caption);
         return `📚 Album (${count} items)${firstWithCaption ? `: ${snippet(firstWithCaption.caption)}` : ''}`;
       }
+      case 'forward': {
+        const inner = payload.fallback_payload ? this._summarizePayload(payload.fallback_payload) : 'Message';
+        const src = payload.source_label ? ` from ${payload.source_label}` : '';
+        return `↪️ Forwarded${src} (${inner})`;
+      }
+      case 'forward_group': {
+        const count = (payload.message_ids || []).length;
+        const src = payload.source_label ? ` from ${payload.source_label}` : '';
+        return `↪️ Forwarded Album (${count} items)${src}`;
+      }
       default:
         return 'Ad content saved';
     }
+  }
+
+  _getForwardMetadata(msg) {
+    if (!msg) return null;
+    const isForwarded = Boolean(
+      msg.forward_origin ||
+      msg.forward_date ||
+      msg.forward_from_chat ||
+      msg.forward_from ||
+      msg.forward_sender_name
+    );
+    if (!isForwarded) return null;
+
+    let sourceLabel = 'Forwarded Source';
+    const fo = msg.forward_origin;
+    if (fo) {
+      if (fo.type === 'channel' && fo.chat) {
+        sourceLabel = fo.chat.username ? `@${fo.chat.username}` : (fo.chat.title || 'Channel');
+      } else if (fo.type === 'chat' && fo.sender_chat) {
+        sourceLabel = fo.sender_chat.username ? `@${fo.sender_chat.username}` : (fo.sender_chat.title || 'Group');
+      } else if (fo.type === 'user' && fo.sender_user) {
+        sourceLabel = [fo.sender_user.first_name, fo.sender_user.last_name].filter(Boolean).join(' ') || fo.sender_user.username || 'User';
+      } else if (fo.type === 'hidden_user') {
+        sourceLabel = fo.sender_user_name || 'Hidden User';
+      }
+    } else if (msg.forward_from_chat) {
+      sourceLabel = msg.forward_from_chat.username ? `@${msg.forward_from_chat.username}` : (msg.forward_from_chat.title || 'Channel');
+    } else if (msg.forward_from) {
+      sourceLabel = [msg.forward_from.first_name, msg.forward_from.last_name].filter(Boolean).join(' ') || msg.forward_from.username || 'User';
+    } else if (msg.forward_sender_name) {
+      sourceLabel = msg.forward_sender_name;
+    }
+
+    return {
+      from_chat_id: String(msg.chat.id),
+      message_id: Number(msg.message_id),
+      source_label: sourceLabel
+    };
   }
 
   _extractMessagePayload(msg) {
@@ -885,6 +933,60 @@ class TelegramAdsEngine {
     if (!payload) throw new Error('Campaign has no ad message saved yet.');
 
     const threadProps = topicId && Number(topicId) > 1 ? { message_thread_id: Number(topicId) } : {};
+
+    if (payload.kind === 'forward') {
+      try {
+        const res = await this.callTelegram(botToken, 'forwardMessage', {
+          chat_id: targetChat,
+          from_chat_id: payload.from_chat_id,
+          message_id: Number(payload.message_id),
+          ...threadProps
+        });
+        return String(res.message_id);
+      } catch (err) {
+        const msgLower = (err.message || '').toLowerCase();
+        const isTargetError = msgLower.includes('rights') || msgLower.includes('chat not found') || msgLower.includes('kicked') || msgLower.includes('blocked');
+        if (!isTargetError && payload.fallback_payload) {
+          return await this.sendAdPayload(botToken, targetChat, topicId, payload.fallback_payload);
+        }
+        throw err;
+      }
+    }
+
+    if (payload.kind === 'forward_group' && Array.isArray(payload.message_ids) && payload.message_ids.length > 0) {
+      const sortedIds = Array.from(new Set(payload.message_ids.map(Number)))
+        .filter((n) => !Number.isNaN(n) && n > 0)
+        .sort((a, b) => a - b);
+
+      try {
+        if (sortedIds.length === 1) {
+          const res = await this.callTelegram(botToken, 'forwardMessage', {
+            chat_id: targetChat,
+            from_chat_id: payload.from_chat_id,
+            message_id: sortedIds[0],
+            ...threadProps
+          });
+          return String(res.message_id);
+        }
+        const res = await this.callTelegram(botToken, 'forwardMessages', {
+          chat_id: targetChat,
+          from_chat_id: payload.from_chat_id,
+          message_ids: sortedIds,
+          ...threadProps
+        });
+        return Array.isArray(res) ? res.map((m) => String(m.message_id)).join(',') : '';
+      } catch (err) {
+        const msgLower = (err.message || '').toLowerCase();
+        const isTargetError = msgLower.includes('rights') || msgLower.includes('chat not found') || msgLower.includes('kicked') || msgLower.includes('blocked');
+        if (!isTargetError && Array.isArray(payload.fallback_items) && payload.fallback_items.length > 0) {
+          return await this.sendAdPayload(botToken, targetChat, topicId, {
+            kind: 'media_group',
+            items: payload.fallback_items
+          });
+        }
+        throw err;
+      }
+    }
 
     if (payload.kind === 'text') {
       const body = {
@@ -1348,12 +1450,13 @@ class TelegramAdsEngine {
       await this._clearPendingAction();
     }
 
-    // 6. Handle Incoming Ad Content (Text, Photo, PDF/Doc, Video, GIF, Audio, Album)
+    // 6. Handle Incoming Ad Content (Forwarded Channel/User Posts, Text, Photo, PDF/Doc, Video, GIF, Audio, Album)
     const extracted = this._extractMessagePayload(msg);
-    if (!extracted) {
+    const fwdMeta = this._getForwardMetadata(msg);
+    if (!extracted && !fwdMeta) {
       await this.callTelegram(botToken, 'sendMessage', {
         chat_id: chatId,
-        text: 'Send or forward text, an image, a PDF/document, or a video to update a customer ad.'
+        text: 'Send or forward text, an image, a PDF/document, a video, or any channel post to update a customer ad.'
       });
       return;
     }
@@ -1392,8 +1495,20 @@ class TelegramAdsEngine {
 
       if (existingDraft) {
         const draftPayload = JSON.parse(existingDraft.payload_json);
-        draftPayload.items = draftPayload.items || [];
-        draftPayload.items.push(extracted);
+        if (draftPayload.kind === 'forward_group') {
+          draftPayload.message_ids = draftPayload.message_ids || [];
+          if (msg.message_id && !draftPayload.message_ids.includes(Number(msg.message_id))) {
+            draftPayload.message_ids.push(Number(msg.message_id));
+            draftPayload.message_ids.sort((a, b) => a - b);
+          }
+          if (extracted) {
+            draftPayload.fallback_items = draftPayload.fallback_items || [];
+            draftPayload.fallback_items.push(extracted);
+          }
+        } else {
+          draftPayload.items = draftPayload.items || [];
+          if (extracted) draftPayload.items.push(extracted);
+        }
         const newSummary = this._summarizePayload(draftPayload);
 
         await this.db
@@ -1408,17 +1523,35 @@ class TelegramAdsEngine {
         return; // Avoid spamming multiple replies for one album
       }
 
-      // First item of a new album: wrap as media_group
-      const groupPayload = {
-        kind: 'media_group',
-        items: [extracted]
-      };
+      // First item of a new album: keep native forwarded album if forwarded, else standard media_group
+      const groupPayload = fwdMeta
+        ? {
+            kind: 'forward_group',
+            from_chat_id: fwdMeta.from_chat_id,
+            message_ids: [fwdMeta.message_id],
+            source_label: fwdMeta.source_label,
+            fallback_items: extracted ? [extracted] : []
+          }
+        : {
+            kind: 'media_group',
+            items: [extracted]
+          };
       await this._processAdUpdateDraft(cfg, chatId, fromId, groupPayload, String(msg.media_group_id), allChoices, targetedCampaignId);
       return;
     }
 
-    // Single message (text, photo, document, video, etc.)
-    await this._processAdUpdateDraft(cfg, chatId, fromId, extracted, null, allChoices, targetedCampaignId);
+    // Single message: preserve authentic "Forwarded from <Channel>" header when forwarded!
+    const singlePayload = fwdMeta
+      ? {
+          kind: 'forward',
+          from_chat_id: fwdMeta.from_chat_id,
+          message_id: fwdMeta.message_id,
+          source_label: fwdMeta.source_label,
+          fallback_payload: extracted || null
+        }
+      : extracted;
+
+    await this._processAdUpdateDraft(cfg, chatId, fromId, singlePayload, null, allChoices, targetedCampaignId);
   }
 
   async _processAdUpdateDraft(cfg, chatId, fromId, payload, mediaGroupId, choices, targetedCampaignId = null) {

@@ -275,6 +275,82 @@ async function main() {
     assert.ok(await engine.getCampaignById(created2.id), 'Active client must NOT be deleted by cleanup');
 
     console.log('✅ Passed full multi-client picker, bot per-customer edits, and ended-deal cleanup tests!');
+
+    // Test 7: Forwarded Channel Message & Forwarded Album Preservation (`forwardMessage` / `forwardMessages`)
+    console.log('\n--- TEST 7: Native Forwarded Channel Post & Album Preservation ---');
+    // Tap "Update Ad" (`up:<created2.id>`) then forward a post from @ClientPromoChannel
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_up_fwd',
+      from: { id: 999999 },
+      data: `up:${created2.id}`,
+      message: { chat: { id: 999999 }, message_id: 706 }
+    });
+
+    await engine._handleIncomingMessage(await engine.getConfig(), {
+      message_id: 5510,
+      from: { id: 999999 },
+      chat: { id: 999999, type: 'private' },
+      forward_origin: {
+        type: 'channel',
+        chat: { id: -1001122334455, title: 'Client Promo Channel', username: 'ClientPromoChannel' },
+        message_id: 88,
+        date: 1796540000
+      },
+      photo: [{ file_id: 'fwd_photo_small' }, { file_id: 'fwd_photo_hd' }],
+      caption: 'Join @ClientPromoChannel for discounts!'
+    });
+
+    const fwdCamp = await engine.getCampaignById(created2.id);
+    assert.strictEqual(fwdCamp.adPayload.kind, 'forward');
+    assert.strictEqual(fwdCamp.adPayload.source_label, '@ClientPromoChannel');
+    assert.ok(fwdCamp.adSummary.includes('Forwarded from @ClientPromoChannel'));
+
+    // Posting this campaign MUST call Telegram `forwardMessage` (preserving "Forwarded from @ClientPromoChannel"!)
+    sentCalls.length = 0;
+    await engine.postCampaignNow(created2.id, { isScheduled: false });
+    const fwdCall = sentCalls.find((c) => c.method === 'forwardMessage');
+    assert.ok(fwdCall, 'Expected Telegram forwardMessage API call');
+    assert.strictEqual(fwdCall.body.chat_id, '@CLNfreshman444');
+    assert.strictEqual(fwdCall.body.message_thread_id, 88);
+    assert.strictEqual(fwdCall.body.from_chat_id, '999999');
+    assert.strictEqual(fwdCall.body.message_id, 5510);
+
+    // Also test a forwarded 2-photo Album (`forwardMessages`)
+    await engine._handleCallbackQuery(await engine.getConfig(), {
+      id: 'cb_up_fwd_alb',
+      from: { id: 999999 },
+      data: `up:${created2.id}`,
+      message: { chat: { id: 999999 }, message_id: 707 }
+    });
+    const mgId = 'mg_fwd_999';
+    for (const mId of [5521, 5522]) {
+      await engine._handleIncomingMessage(await engine.getConfig(), {
+        message_id: mId,
+        media_group_id: mgId,
+        from: { id: 999999 },
+        chat: { id: 999999, type: 'private' },
+        forward_origin: {
+          type: 'channel',
+          chat: { id: -1001122334455, title: 'Client Promo Channel', username: 'ClientPromoChannel' },
+          message_id: mId - 5000,
+          date: 1796540010
+        },
+        photo: [{ file_id: 'alb_' + mId }],
+        caption: mId === 5521 ? 'Album ad promo!' : ''
+      });
+    }
+    const albCamp = await engine.getCampaignById(created2.id);
+    assert.strictEqual(albCamp.adPayload.kind, 'forward_group');
+    assert.deepStrictEqual(albCamp.adPayload.message_ids, [5521, 5522]);
+
+    sentCalls.length = 0;
+    await engine.postCampaignNow(created2.id, { isScheduled: false });
+    const fwdsCall = sentCalls.find((c) => c.method === 'forwardMessages');
+    assert.ok(fwdsCall, 'Expected Telegram forwardMessages API call for forwarded album');
+    assert.deepStrictEqual(fwdsCall.body.message_ids, [5521, 5522]);
+    assert.strictEqual(fwdsCall.body.message_thread_id, 88);
+
+    console.log('✅ Passed native forwardMessage & forwardMessages preservation tests!');
   } finally {
     engine.getConfig = origGetConfig;
     engine.callTelegram = origCallTg;
